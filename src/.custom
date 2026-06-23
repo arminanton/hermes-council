@@ -1,0 +1,6 @@
+# Default source policy.
+*: replace
+
+# Maintainer-forced compatibility overrides must include a reason and condition.
+# Example only:
+# force panels/panels.yaml: replace when=workspace_schema<2.0 reason="Panel schema changed incompatibly; migrate workspace panels before merging."

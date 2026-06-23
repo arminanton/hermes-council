@@ -1,0 +1,9 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["libs"]
+addopts = "-q"
+
+[tool.hermes-council]
+version = "1.0.0"
+source_model = "pristine-src-plus-workspace-overlay"
+package_install_as_runtime = false

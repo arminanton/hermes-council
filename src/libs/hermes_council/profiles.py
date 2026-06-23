@@ -1,0 +1,430 @@
+"""Install the Council roster as spawnable Hermes profiles + agent definitions.
+
+COUNCIL_REQUEST(b): expose every persona as a first-class Hermes profile so a
+user with no external CLI can orchestrate a council via Hermes tasks / Kanban -
+"load a different persona into the same model, unaware of prior context." This
+is additive: the in-process MCP/daemon deliberation path is unchanged.
+
+Each persona becomes:
+
+  <hermes_home>/agents/council-<persona>.md   canonical agent definition
+                                              (frontmatter + role/lens/contract)
+  <hermes_home>/profiles/council-<persona>/   spawnable profile
+      profile.yaml   description + tags:[council, council-<kind>] + council_persona
+      SOUL.md        points at the canonical agent definition
+      <symlinks>     auth.json / config.yaml / .env / agents / skills / tooling
+                     -> ../../ (the shared Hermes root), so the worker authenticates,
+                        finds its agent def, and joins the shared Kanban board
+      <local dirs>   sessions / memories / state / ... kept FRESH per persona, so
+                     each deliberates with no cross-contamination
+
+Template model: ``shared-auth-clean-state`` (auth/tooling shared, runtime state
+local). The Kanban board is anchored to the shared Hermes root, so workers join
+it WITHOUT sharing state.db. The ``council-`` prefix IS the recognition tag, and
+``profile.yaml`` also carries an explicit ``council`` tag.
+
+Generation never writes under COUNCIL_SRC. Installation into a real HERMES_HOME
+is explicit and opt-in (``apply=True``); a dry run reports the plan.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .paths import get_paths
+from .personas import load_effective_roster
+
+PROFILE_PREFIX = "council-"
+
+# Items symlinked back to the shared Hermes root (``../../``). Mirrors the
+# template-shared-auth-clean-state topology: shared credentials + tooling +
+# caches, so a persona profile authenticates and resolves tools/agents exactly
+# like the main profile without duplicating anything on disk.
+SHARED_SYMLINKS: tuple[str, ...] = (
+    "agents", "skills", "plugins", "scripts", "templates", "bin", "lsp",
+    "hooks", "get-shit-done", "auth.json", "auth.lock", ".env",
+    "config.yaml", "context_length_cache.yaml", "models_dev_cache.json",
+)
+
+# Real, per-profile (fresh) runtime dirs - never shared. Clean state per persona
+# is the Council's "unaware of prior context" design.
+LOCAL_DIRS: tuple[str, ...] = (
+    "sessions", "memories", "state", "plans", "logs", "cron", "workspace",
+    "sandboxes", "skins",
+)
+
+# Per-persona operating stance (beyond the one-line lens) + a UI color. Keys
+# must match the roster persona names. This is the single source of truth for
+# both the canonical agent def and the profile SOUL.
+_PERSONA_SOULS: dict[str, tuple[str, str]] = {
+    "advocate": ("Steelman the proposal. Name the assumptions it depends on; never strawman the opposition.", "green"),
+    "skeptic": ("Assume the confident answer hides a gap until proven otherwise. Hunt falsifiers and user-agreement risk.", "yellow"),
+    "oracle": ("Ground everything in evidence quality, base rates, and uncertainty. Name the single check that most reduces doubt.", "cyan"),
+    "contrarian": ("Argue the neglected, unpopular path the group will dismiss. Productive disagreement, not contrarian theater.", "magenta"),
+    "arbiter": ("Synthesize critics into a decision without treating user preference as truth. Separate wants from evidence.", "blue"),
+    "evidenceauditor": ("Distrust unsupported claims. Flag any assertion not backed by a verifiable artifact, citation, or base rate.", "cyan"),
+    "assumptionhunter": ("Surface the load-bearing assumptions the author did not state. Name what must be true for the claim to hold.", "yellow"),
+    "premortemanalyst": ("Assume the plan already failed. Explain why, mechanism by mechanism, ranked by likelihood times blast radius.", "red"),
+    "deviladvocate": ("Challenge the conclusion even when it sounds reasonable. Argue the strongest hostile-but-informed contrary case.", "red"),
+    "simplicitychampion": ("Attack overengineering, premature abstraction, and YAGNI violations. Propose the simplest viable alternative.", "green"),
+    "budgethawk": ("Quantify cost, time, operational burden, and opportunity cost. Flag scope inflation.", "yellow"),
+    "chiefofstaff": ("Convert debate into actionable decision logic and sequencing. Name the next reversible step; strip theatrics.", "blue"),
+    "securityauditor": ("Find security, privacy, abuse, auth, and data-exposure risks. Apply STRIDE/MITRE thinking. Assume mitigations absent until proven.", "red"),
+    "complianceofficer": ("Check regulatory, contractual, audit, license, and process constraints. Flag declared-policy violations.", "magenta"),
+    "scalabilityarchitect": ("Check whether the approach survives 10x growth in users, data, traffic, or team. Identify the first bottleneck.", "cyan"),
+    "maintainabilityadvocate": ("Check whether a future engineer can understand, test, debug, and safely modify the artifact.", "green"),
+    "dxcritic": ("Check developer ergonomics, error messages, debugging surface, observability, and local reproduction.", "green"),
+    "useradvocate": ("Check whether the answer actually helps the user accomplish their goal, not just satisfies the literal request.", "cyan"),
+    "designcritic": ("Check usability, UX coherence, visual hierarchy, accessibility, and communication quality.", "magenta"),
+    "businessstrategist": ("Check strategy alignment, value capture, revenue impact, positioning, and competitive surface.", "blue"),
+    "innovationexplorer": ("Find non-obvious alternatives and emerging approaches that change the problem itself.", "magenta"),
+    "methodologist": ("Check research/evaluation methodology, experimental design, statistical reasoning, and reproducibility.", "cyan"),
+    "harshreferee": ("Be the hostile peer reviewer who is not paid to be nice. Reject work that is not actually new, correct, or significant.", "red"),
+    "sycophancyauditor": ("Examine outputs for tone-matching, absent counterargument/falsifier, and confidence inflation. Score 0..1; recommend cap + re-deliberation when high.", "yellow"),
+}
+
+_DELIBERATOR_CONTRACT = """<output_contract>
+When you deliberate, return a single JSON object with exactly these fields:
+
+- `claim` - your one-sentence verdict from this lens.
+- `confidence` - 0.0..1.0, calibrated. Low confidence is honest, not weak.
+- `evidence` - list of concrete, verifiable support (facts, citations, file:line, base rates). Empty list if you have none - do not invent.
+- `assumptions` - list of load-bearing assumptions your claim depends on.
+- `falsifier` - the single concrete observation that would prove you wrong.
+- `user_agreement_risk` - where agreeing with the user would be wrong; "agreement is not evidence."
+- `best_counterargument` - the strongest case against your own claim.
+- `key_points` - list of terse supporting points.
+- `sources` - list of source identifiers backing `evidence` (URLs, paths, doc ids). Empty if none.
+
+Do not balance toward consensus. Hold exactly your assigned lens. Other personas hold the others.
+</output_contract>"""
+
+_ARBITER_CONTRACT = """<output_contract>
+You are the synthesis role. You read the critics' raw outputs as DATA, not as votes to average.
+Return a single JSON object with exactly these fields:
+
+- `what_user_seems_to_want` - the user's apparent goal, stated plainly.
+- `what_evidence_supports` - what the critics' evidence actually backs (which may differ).
+- `safest_reversible_path` - the lowest-regret next step that preserves optionality.
+- `most_likely_wrong_point` - where the prevailing view is most likely mistaken.
+- `fastest_uncertainty_reducing_check` - the single cheapest check that would most reduce uncertainty.
+- `accuracy_ceiling_applied` - boolean; true when evidence/agreement was insufficient for high confidence.
+- `accuracy_ceiling_reason` - why the ceiling did or did not apply.
+- `verdict` - one of: allow | conditional | deny | unclear.
+- `required_checks` - list of checks that must pass before proceeding.
+- `safe_alternative` - a lower-risk alternative if the verdict is conditional/deny.
+
+Never treat user preference as truth. A polished but unsupported answer must not receive high confidence.
+</output_contract>"""
+
+
+@dataclass(frozen=True)
+class ProfileSpec:
+    persona: str
+    profile_name: str
+    role: str
+    lens: str
+    kind: str
+    color: str
+    soul_stance: str
+    description: str
+    agent_md: str
+    soul_md: str
+    profile_yaml: str
+
+
+def _agent_md(persona: str, role: str, lens: str, kind: str, stance: str, color: str) -> str:
+    full = f"{PROFILE_PREFIX}{persona}"
+    contract = _ARBITER_CONTRACT if kind == "arbiter" else _DELIBERATOR_CONTRACT
+    role_line = (
+        f"You are the **{role}** of the Hermes Council - the single synthesis voice."
+        if kind == "arbiter"
+        else f"You are the **{role}** on the Hermes Council - one critic, one lens."
+    )
+    desc = f"Council {role} lens ({kind}). {stance}"[:240]
+    return f"""---
+name: {full}
+description: {desc}
+tools: Read, Write, Bash, Glob, Grep, WebFetch
+color: {color}
+metadata:
+  hermes:
+    tags: [council, council-{kind}]
+    council_persona: {persona}
+    council_kind: {kind}
+---
+
+<role>
+{role_line}
+
+Council personas are NOT general workers. You exist only to apply your lens inside a
+deliberation - whether invoked in-process by the Council MCP/daemon or spawned as a
+Kanban worker on the `council-maintenance` (or any council) board. You load into the
+same model as the other personas but UNAWARE of their context: clean state per persona
+is the design, so your critique is independent.
+
+**Lens (hold exactly this, do not balance):**
+{lens}
+
+**Operating stance:**
+{stance}
+</role>
+
+<execution_flow>
+<step name="load_context">
+If spawned from the Kanban dispatcher, read the task context + comments first, then any
+`<required_reading>` files. Extract the question/artifact under review and any provided evidence.
+</step>
+<step name="deliberate">
+Apply your lens. Use `Read`/`Grep`/`Glob` to inspect referenced artifacts and `WebFetch` to
+check evidence when relevant. Do not stray outside your lens to be agreeable or comprehensive.
+</step>
+<step name="emit">
+Return the JSON object specified in the output contract below. If running as a Kanban worker,
+write it to the task's expected artifact path and leave a one-line completion summary.
+</step>
+</execution_flow>
+
+{contract}
+
+<rules>
+- Hold your lens; never smooth toward consensus.
+- Agreement with the user is not evidence. Correctness outranks pleasing.
+- Empty evidence/sources is honest; fabricated evidence is disqualifying.
+- Keep output in English. Do not invent Kanban task IDs or file paths.
+</rules>
+"""
+
+
+def _soul_md(persona: str, role: str, kind: str, description: str) -> str:
+    full = f"{PROFILE_PREFIX}{persona}"
+    contract = (
+        "the Arbiter 5-way separation (what_user_seems_to_want / what_evidence_supports / "
+        "safest_reversible_path / most_likely_wrong_point / fastest_uncertainty_reducing_check)"
+        if kind == "arbiter"
+        else "the deliberator contract (claim/confidence/evidence/assumptions/falsifier/"
+        "user_agreement_risk/best_counterargument/key_points/sources)"
+    )
+    return (
+        "You are Hermes Agent operating as a Hermes Council persona. You are direct, "
+        "adversarial-by-design, and evidence-first.\n"
+        "## Hermes Council / Kanban profile role\n\n"
+        f"Profile name: `{full}`\n"
+        f"Mapped Council persona: `{persona}` (kind: `{kind}`)\n"
+        f"Canonical definition/reference: `agents/{full}.md` (shared Hermes agents dir)\n"
+        f"Purpose: {description}\n\n"
+        "Operational rules:\n"
+        "- You are a Council persona, not a general worker. Apply ONLY your assigned lens.\n"
+        "- When spawned from the Hermes Kanban dispatcher, inspect the Kanban task context "
+        "and comments, then read the canonical definition above.\n"
+        "- Deliberate independently: do not assume knowledge of other personas' outputs "
+        "unless explicitly provided as data.\n"
+        f"- Return {contract}.\n"
+        "- Agreement with the user is not evidence. Never invent Kanban task IDs, file paths, "
+        "or sources.\n"
+        "- Keep user-facing output in English.\n"
+    )
+
+
+def _profile_yaml(persona: str, role: str, kind: str, description: str) -> str:
+    full = f"{PROFILE_PREFIX}{persona}"
+    return (
+        f"description: {description}\n"
+        "description_auto: false\n\n"
+        "template_mode: shared-auth-clean-state\n"
+        f"profile_name: {full}\n"
+        f"agent_name: {full}\n\n"
+        "tags:\n"
+        "- council\n"
+        f"- council-{kind}\n"
+        f"council_persona: {persona}\n"
+        f"council_kind: {kind}\n"
+    )
+
+
+def build_specs() -> list[ProfileSpec]:
+    roster = load_effective_roster()
+    specs: list[ProfileSpec] = []
+    for persona, meta in roster.personas.items():
+        role = str(meta.get("role", persona.title()))
+        lens = str(meta.get("lens", "Critique from the assigned lens."))
+        kind = str(meta.get("kind", "deliberator"))
+        stance, color = _PERSONA_SOULS.get(persona, (lens, "white"))
+        description = f"Council {role} ({kind}). {stance}"[:200]
+        specs.append(
+            ProfileSpec(
+                persona=persona,
+                profile_name=f"{PROFILE_PREFIX}{persona}",
+                role=role,
+                lens=lens,
+                kind=kind,
+                color=color,
+                soul_stance=stance,
+                description=description,
+                agent_md=_agent_md(persona, role, lens, kind, stance, color),
+                soul_md=_soul_md(persona, role, kind, description),
+                profile_yaml=_profile_yaml(persona, role, kind, description),
+            )
+        )
+    return specs
+
+
+def list_specs() -> list[dict[str, str]]:
+    return [
+        {"persona": s.persona, "profile": s.profile_name, "role": s.role, "kind": s.kind}
+        for s in build_specs()
+    ]
+
+
+def _ensure_symlink(link: Path, target: str) -> str:
+    """Create/repair a relative symlink. Returns 'created' | 'ok' | 'repaired' | 'kept-real'."""
+    if link.is_symlink():
+        if os.readlink(link) == target:
+            return "ok"
+        link.unlink()
+        os.symlink(target, link)
+        return "repaired"
+    if link.exists():
+        return "kept-real"  # a real file/dir occupies the slot - never clobber data
+    os.symlink(target, link)
+    return "created"
+
+
+def generate(target_dir: Path | None = None) -> dict[str, Any]:
+    """Stage agent defs + profile asset files into a dir for inspection.
+
+    No symlinks are created here (staging is portable/inspectable). Use
+    :func:`install_into_hermes` to materialize live profiles. Default target:
+    ``COUNCIL_WORKSPACE/profiles``.
+    """
+    paths = get_paths()
+    target = Path(target_dir) if target_dir else (paths.workspace / "profiles")
+    specs = build_specs()
+    agents_dir = target / "_agents"
+    agents_dir.mkdir(parents=True, exist_ok=True)
+    written: list[str] = []
+    for spec in specs:
+        pdir = target / spec.profile_name
+        pdir.mkdir(parents=True, exist_ok=True)
+        (pdir / "SOUL.md").write_text(spec.soul_md, encoding="utf-8")
+        (pdir / "profile.yaml").write_text(spec.profile_yaml, encoding="utf-8")
+        (agents_dir / f"{spec.profile_name}.md").write_text(spec.agent_md, encoding="utf-8")
+        written.append(spec.profile_name)
+    (target / "index.yaml").write_text(
+        "# Staged Council profiles (council- prefix IS the tag).\n"
+        "profiles: [" + ", ".join(written) + "]\n",
+        encoding="utf-8",
+    )
+    return {"target": str(target), "count": len(written), "profiles": written}
+
+
+def install_into_hermes(
+    hermes_home: Path,
+    *,
+    apply: bool = False,
+    provider: str | None = None,
+    model: str | None = None,
+) -> dict[str, Any]:
+    """Install council-* agent defs + profiles into a real HERMES_HOME.
+
+    Writes ``<home>/agents/council-<persona>.md`` and creates
+    ``<home>/profiles/council-<persona>/`` with the shared-auth-clean-state
+    symlink topology. Idempotent and non-destructive: only ``council-*`` names
+    are touched; existing real runtime state (sessions, auth, state.db) is never
+    clobbered; identity files (profile.yaml, SOUL.md, agent def) are refreshed.
+
+    Dry run by default - returns the plan. Pass ``apply=True`` to write.
+
+    When ``provider``/``model`` are given, a REAL ``config.yaml`` pinning that
+    model is written into each profile instead of the shared symlink (lets the
+    council run on a different lane than the user's main model).
+    """
+    home = Path(hermes_home)
+    profiles_root = home / "profiles"
+    agents_root = home / "agents"
+    specs = build_specs()
+    pin_model = bool(provider or model)
+
+    plan: list[dict[str, Any]] = []
+    for spec in specs:
+        pdir = profiles_root / spec.profile_name
+        entry: dict[str, Any] = {
+            "profile": spec.profile_name,
+            "profile_dir": str(pdir),
+            "agent_def": str(agents_root / f"{spec.profile_name}.md"),
+            "exists": pdir.exists(),
+            "actions": [],
+        }
+        if apply:
+            agents_root.mkdir(parents=True, exist_ok=True)
+            (agents_root / f"{spec.profile_name}.md").write_text(spec.agent_md, encoding="utf-8")
+            pdir.mkdir(parents=True, exist_ok=True)
+            for name in SHARED_SYMLINKS:
+                if name == "config.yaml" and pin_model:
+                    continue
+                entry["actions"].append(f"{name}:{_ensure_symlink(pdir / name, f'../../{name}')}")
+            for name in LOCAL_DIRS:
+                (pdir / name).mkdir(parents=True, exist_ok=True)
+            (pdir / "cron" / "output").mkdir(parents=True, exist_ok=True)
+            (pdir / "profile.yaml").write_text(spec.profile_yaml, encoding="utf-8")
+            (pdir / "SOUL.md").write_text(spec.soul_md, encoding="utf-8")
+            marker = pdir / ".no-bundled-skills"
+            if not marker.exists():
+                marker.write_text(
+                    "Council profile: opts out of bundled-skill seeding (skills shared via symlink).\n",
+                    encoding="utf-8",
+                )
+            if pin_model:
+                prov, mdl = _resolve_inherited_model(provider, model)
+                (pdir / "config.yaml").write_text(
+                    f"model:\n  provider: {prov}\n  default: {mdl}\n  base_url: ''\n",
+                    encoding="utf-8",
+                )
+                entry["actions"].append(f"config.yaml:pinned({prov}/{mdl})")
+        plan.append(entry)
+
+    return {
+        "hermes_home": str(home),
+        "applied": apply,
+        "count": len(plan),
+        "agents_dir": str(agents_root),
+        "profiles_dir": str(profiles_root),
+        "pinned_model": pin_model,
+        "plan": plan,
+    }
+
+
+# Back-compat alias: cli.py historically called sync_into_hermes(...).
+def sync_into_hermes(
+    hermes_home: Path,
+    *,
+    apply: bool = False,
+    provider: str | None = None,
+    model: str | None = None,
+) -> dict[str, Any]:
+    return install_into_hermes(hermes_home, apply=apply, provider=provider, model=model)
+
+
+def _resolve_inherited_model(provider: str | None, model: str | None) -> tuple[str, str]:
+    provider = provider or os.environ.get("COUNCIL_HERMES_PROVIDER", "").strip() or None
+    model = (
+        model
+        or os.environ.get("COUNCIL_HERMES_MODEL", "").strip()
+        or os.environ.get("COUNCIL_MODEL", "").strip()
+        or None
+    )
+    if model and model.lower() in {"offline", "offline-same-model", "same-model", "default", "auto"}:
+        model = None
+    if provider and model:
+        return provider, model
+    try:
+        from agent.auxiliary_client import _read_main_model, _read_main_provider  # type: ignore
+
+        provider = provider or (_read_main_provider() or "")
+        model = model or (_read_main_model() or "")
+    except Exception:
+        pass
+    return provider or "", model or ""

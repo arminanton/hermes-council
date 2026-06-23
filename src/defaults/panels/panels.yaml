@@ -1,0 +1,58 @@
+# Hermes Council default panels (pristine source default).
+# A panel is a bounded set of deliberators + one arbiter. Standard/default mode
+# maps to a small panel (truth) - it must NOT run every registered persona.
+# `second_pass: true` runs a second Arbiter synthesis that rechecks agreement
+# bias. `preset` names are convenience aliases to panels.
+# Users may override/extend in COUNCIL_WORKSPACE/panels/panels.yaml.
+
+panels:
+  # --- Core bounded panels -------------------------------------------------
+  truth:
+    deliberators: [skeptic, oracle, advocate]
+    arbiter: arbiter
+  fast:
+    deliberators: [skeptic]
+    arbiter: arbiter
+  deep:
+    deliberators: [skeptic, oracle, advocate, contrarian]
+    arbiter: arbiter
+    second_pass: true
+
+  # --- Named lenses panels (COUNCIL.md Phase 3) ----------------------------
+  anti_sycophancy:
+    deliberators: [skeptic, deviladvocate, assumptionhunter, evidenceauditor, premortemanalyst, sycophancyauditor]
+    arbiter: arbiter
+    second_pass: true
+  architecture:
+    deliberators: [securityauditor, simplicitychampion, scalabilityarchitect, maintainabilityadvocate, dxcritic]
+    arbiter: arbiter
+  ship_gate:
+    deliberators: [securityauditor, complianceofficer, premortemanalyst, oracle, sycophancyauditor]
+    arbiter: arbiter
+    second_pass: true
+  ship_gate_audited:
+    deliberators: [securityauditor, complianceofficer, premortemanalyst, oracle, evidenceauditor, sycophancyauditor]
+    arbiter: arbiter
+    second_pass: true
+    accuracy_ceiling: true
+  product_strategy:
+    deliberators: [businessstrategist, useradvocate, designcritic, innovationexplorer, budgethawk]
+    arbiter: arbiter
+  research_review:
+    deliberators: [methodologist, harshreferee, evidenceauditor, assumptionhunter, oracle]
+    arbiter: arbiter
+    second_pass: true
+
+modes:
+  standard: truth
+  fast: fast
+  deep: deep
+
+# Convenience aliases (preset=...). Map a friendly name to a panel.
+presets:
+  balanced: truth
+  security: ship_gate
+  arch: architecture
+  product: product_strategy
+  research: research_review
+  adversarial: anti_sycophancy

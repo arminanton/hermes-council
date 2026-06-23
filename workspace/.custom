@@ -1,0 +1,14 @@
+# Workspace overlay policy for Hermes Council.
+# See HANDLER.md §Customization policy contract.
+
+# Append our anti-sycophancy personas onto the source defaults (do not replace built-ins).
+personas/persona-roster.yaml: append
+
+# Append our named panels onto the source defaults (do not replace truth/fast/deep).
+panels/panels.yaml: append
+
+# Profile mappings are append-only too.
+profiles/index.yaml: append
+
+# Skills are explicit replace per skill file.
+skills/council: replace

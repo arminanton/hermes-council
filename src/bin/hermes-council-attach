@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# hermes-council-attach — observe in-flight Council provider runs.
+#
+# Usage:
+#   hermes-council-attach              # list active runs and tail the newest
+#   hermes-council-attach --list       # list active runs only
+#   hermes-council-attach --all        # tail every active run (multiplexed)
+#   hermes-council-attach <run_id>     # tail a specific run
+
+set -euo pipefail
+
+WS_CANDIDATES=("${COUNCIL_WORKSPACE:-}" "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/workspace" "$HOME/.hermes/council/workspace")
+WS=""
+for cand in "${WS_CANDIDATES[@]}"; do
+  if [ -n "${cand}" ] && [ -d "${cand}/audit" ]; then WS="${cand}"; break; fi
+done
+if [ -z "${WS}" ]; then echo "no council workspace found" >&2; exit 2; fi
+RUN_DIR="${WS}/audit/_running"
+LOG_DIR="${WS}/audit"
+
+list_active() {
+  shopt -s nullglob
+  local found=0
+  for marker in "${RUN_DIR}"/*.run; do
+    found=1
+    echo "── $(basename "${marker}" .run) ─────────────────────"
+    cat "${marker}"
+    echo
+  done
+  if [ $found -eq 0 ]; then
+    echo "(no active council runs)"
+    return 1
+  fi
+  return 0
+}
+
+if [ "${1:-}" = "--list" ] || [ "${1:-}" = "-l" ]; then
+  list_active
+  exit $?
+fi
+
+if [ "${1:-}" = "--all" ] || [ "${1:-}" = "-a" ]; then
+  shopt -s nullglob
+  files=()
+  for marker in "${RUN_DIR}"/*.run; do
+    rid=$(basename "${marker}" .run)
+    log=$(grep '^log: ' "${marker}" | sed 's/^log: //')
+    [ -f "${log}" ] && files+=("${log}")
+  done
+  if [ ${#files[@]} -eq 0 ]; then
+    echo "(no active council runs to tail)"; exit 1
+  fi
+  exec tail -n +1 -F "${files[@]}"
+fi
+
+if [ -n "${1:-}" ]; then
+  marker="${RUN_DIR}/${1}.run"
+  if [ ! -f "${marker}" ]; then
+    # try fuzzy match
+    cand=$(ls "${RUN_DIR}"/${1}*.run 2>/dev/null | head -1 || true)
+    if [ -z "${cand}" ]; then
+      # maybe completed — try the log directory
+      cand=$(ls "${LOG_DIR}"/run-${1}*.log 2>/dev/null | head -1 || true)
+      if [ -n "${cand}" ]; then exec tail -n +1 -F "${cand}"; fi
+      echo "no run matching '${1}'" >&2; exit 2
+    fi
+    marker="${cand}"
+  fi
+  log=$(grep '^log: ' "${marker}" | sed 's/^log: //')
+  echo "── attaching to $(basename "${marker}" .run) ──"
+  cat "${marker}"; echo
+  exec tail -n +1 -F "${log}"
+fi
+
+# default: list, then tail newest
+list_active || exit 1
+newest=$(ls -t "${RUN_DIR}"/*.run 2>/dev/null | head -1)
+if [ -z "${newest}" ]; then exit 1; fi
+log=$(grep '^log: ' "${newest}" | sed 's/^log: //')
+echo
+echo "── tailing newest: $(basename "${newest}" .run) ──"
+exec tail -n +1 -F "${log}"
