@@ -328,6 +328,9 @@ Set in the MCP server `env` block (or the environment):
 | `COUNCIL_ARBITER_MODEL` / `COUNCIL_DELIBERATOR_MODEL` | Per-role model lane override | run default |
 | `COUNCIL_MODEL_<PERSONA>` | Per-persona model lane (e.g. `COUNCIL_MODEL_SKEPTIC`) | per-role/default |
 | `COUNCIL_EVIDENCE_SEARCH` | Enable DuckDuckGo evidence search | `0` |
+| `COUNCIL_GATE_MODE` | Rigor of `gate`/`preflight` deliberation: `fast`/`standard`/`deep` | `fast` |
+| `COUNCIL_GATE_PEER_REVIEW` | Add anonymous peer review to gate-class calls | `0` |
+| `COUNCIL_GATE_PANEL` | Named panel for gate-class calls (e.g. `ship_gate_audited`) | unset |
 | `COUNCIL_LEGACY_TOOL_NAMES` | Expose `council_*` tool aliases | `1` |
 | `COUNCIL_HTTP_HOST` / `COUNCIL_HTTP_PORT` | Bind for `--http`/`--sse`/`--api` | `127.0.0.1` / `8848` |
 | `COUNCIL_API_TOKEN` | Bearer token for the REST API | unset (open on loopback) |

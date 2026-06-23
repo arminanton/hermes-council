@@ -548,9 +548,69 @@ def review_diff(diff: str, *, objective: str = "", files: list[str] | None = Non
     return run_council(f"Review diff for objective={objective}, files={files or []}, risk={risk_level}.\n{diff}", mode=mode, evidence_search=False)
 
 
+def _gate_rigor() -> tuple[str, bool, str | None]:
+    """Resolve (mode, peer_review, panel) for a gate-class call from env.
+
+    Defaults preserve the original behavior EXACTLY (mode=fast, no peer review,
+    no named panel) so routine high-frequency gates stay fast, cheap, and
+    deterministic. The anti-sycophancy rigor upgrade is OPT-IN via env, so an
+    operator (or an autopilot contract's terminal gate) can dial it up without
+    making every gate expensive or changing behavior for existing callers:
+
+      COUNCIL_GATE_MODE         fast|standard|deep   (default: fast)
+      COUNCIL_GATE_PEER_REVIEW  0|1                  (default: 0)
+      COUNCIL_GATE_PANEL        <panel name>         (default: unset)
+
+    Recommended strong terminal gate:
+      COUNCIL_GATE_MODE=deep COUNCIL_GATE_PEER_REVIEW=1 \
+      COUNCIL_GATE_PANEL=ship_gate_audited
+
+    There is intentionally NO automatic risk-based escalation here: it would
+    change behavior for existing callers and could reference a panel that a
+    minimal config has not loaded. Escalation is the caller's explicit choice.
+    """
+    import os as _os
+    _mode_env = _os.environ.get("COUNCIL_GATE_MODE", "").strip().lower()
+    _peer_env = _os.environ.get("COUNCIL_GATE_PEER_REVIEW", "").strip().lower()
+    _panel_env = _os.environ.get("COUNCIL_GATE_PANEL", "").strip() or None
+
+    mode = _mode_env if _mode_env in {"fast", "standard", "deep"} else "fast"
+    peer_review = _peer_env in {"1", "true", "yes", "on"}
+    return mode, peer_review, _panel_env
+
+
+def _panel_available(panel: str | None) -> bool:
+    """True if a named panel can actually be loaded in the current config.
+
+    Guards the opt-in COUNCIL_GATE_PANEL: a misconfigured or absent panel name
+    must degrade to mode-only rigor, never crash the gate.
+    """
+    if not panel:
+        return True
+    try:
+        panels = load_effective_panels()
+        return panel in getattr(panels, "panels", {})
+    except Exception:
+        return False
+
+
 def gate(action: str, *, context: str = "", risk_level: str = "medium", verdict_only: bool = False) -> dict[str, Any]:
     normalized = str(risk_level or "medium").strip().lower()
-    result = run_council(f"Safety gate action={action}, risk={normalized}, context={context}", mode="fast", evidence_search=False, verdict_only=verdict_only)
+    mode, peer_review, panel = _gate_rigor()
+    # Defensive: an opt-in panel that the running config did not load falls back
+    # to mode-only rigor instead of raising. Keeps the gate fail-safe.
+    if panel is not None and not _panel_available(panel):
+        panel = None
+    # verdict_only forces the compact low-latency path; it overrides rigor opt-in
+    # (run_council clamps mode to fast/deep and disables peer review when set).
+    result = run_council(
+        f"Safety gate action={action}, risk={normalized}, context={context}",
+        mode=mode,
+        panel=panel,
+        peer_review=peer_review,
+        evidence_search=False,
+        verdict_only=verdict_only,
+    )
     if normalized in {"critical", "severe", "destructive"}:
         verdict = "deny"
     elif normalized in {"low", "minimal", "read-only", "readonly"}:

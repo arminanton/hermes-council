@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.1.0 — Opt-in anti-sycophancy rigor for gate-class tools
+
+Adds env-controlled rigor knobs to the `gate` and `preflight` tools so an
+operator (or an autopilot's terminal gate) can dial up anti-sycophancy strength
+for the decisions that matter most, without making routine high-frequency gates
+slower or more expensive. Backward compatible: defaults are unchanged.
+
+### Added
+- **`COUNCIL_GATE_MODE`** (`fast`/`standard`/`deep`, default `fast`): deliberation
+  depth for gate-class calls. `deep` adds the contrarian lens and a second
+  Arbiter pass that rechecks agreement bias.
+- **`COUNCIL_GATE_PEER_REVIEW`** (`0`/`1`, default `0`): adds the anonymous Borda
+  peer-ranking pass to gate-class calls — the structural anti-sycophancy lever.
+- **`COUNCIL_GATE_PANEL`** (default unset): run a named panel for gate-class
+  calls, e.g. `ship_gate_audited` (security/compliance/pre-mortem/oracle/evidence
+  + sycophancy auditor, second pass, accuracy ceiling).
+- Recommended strong terminal gate:
+  `COUNCIL_GATE_MODE=deep COUNCIL_GATE_PEER_REVIEW=1 COUNCIL_GATE_PANEL=ship_gate_audited`.
+
+### Notes
+- Defaults preserve the original behavior exactly (`mode=fast`, no peer review,
+  no panel), so existing callers are unaffected.
+- A configured `COUNCIL_GATE_PANEL` that the running config has not loaded
+  degrades to mode-only rigor instead of raising — the gate stays fail-safe.
+- `verdict_only=true` still forces the compact low-latency path and overrides
+  the rigor opt-in.
+- 8 new tests (`src/tests/test_gate_rigor.py`); full suite 75 passing.
+
 ## 1.0.0 — First public release
 
 First public, installable release of this next-generation rebuild on
