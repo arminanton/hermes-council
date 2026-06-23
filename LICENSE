@@ -1,6 +1,15 @@
 MIT License
 
+Copyright (c) 2026 William Armin Anton (arminanton)
 Copyright (c) 2026 hermes-council contributors
+
+This is a substantially rewritten and extended derivative of the original
+hermes-council (https://github.com/Ridwannurudeen/hermes-council). The original
+copyright notice is retained above as required by the MIT License. The bulk of
+this version (the persona deliberation engine, durability daemon, expanded
+24-persona roster and panels, anonymous peer review, engine-enforced accuracy
+ceiling, sycophancy auditing, multi-lane providers, REST API, RL/DPO signals,
+and the spawnable council-* Hermes profiles) is original work added in this fork.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

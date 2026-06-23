@@ -1,0 +1,14 @@
+profiles:
+  default:
+    provider: offline
+    model: offline-same-model
+  codex-local:
+    provider: codex-cli
+    model: gpt-5.3-codex
+    max_parallel: 1
+  copilot-free:
+    provider: copilot-cli
+    models: [gpt-5-mini, gpt-4.1]
+  gemini-optional:
+    provider: gemini-cli
+    model: default

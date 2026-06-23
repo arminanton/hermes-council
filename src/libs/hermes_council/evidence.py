@@ -1,0 +1,372 @@
+"""Evidence retrieval with hard SSRF guards.
+
+Fetches caller-supplied URLs (and, optionally, DuckDuckGo HTML search results),
+strips them to text snippets, and returns ``verified_sources`` (what WE actually
+fetched) separately from any URLs a model merely cites. Every target is
+validated against a deny-list of non-public IP ranges *before* a socket is
+opened, and again on every redirect hop.
+
+Network is optional: uses ``httpx`` when present, else stdlib ``urllib``. With no
+network or all-blocked targets it returns an empty bundle with recorded errors —
+the council still runs, just without verified evidence.
+
+Security model (SSRF):
+  * scheme must be http/https;
+  * the host must resolve ONLY to public IPs — loopback, private, link-local,
+    multicast, reserved, unspecified, and IPv4-mapped equivalents are blocked;
+  * redirects are followed manually, re-validating each hop;
+  * response body is size-capped.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import os
+import re
+import socket
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _timeout() -> float:
+    try:
+        return float(os.environ.get("COUNCIL_EVIDENCE_TIMEOUT", "8"))
+    except (TypeError, ValueError):
+        return 8.0
+
+
+def _max_bytes() -> int:
+    return _env_int("COUNCIL_EVIDENCE_MAX_BYTES", 200_000)
+
+
+def _max_urls() -> int:
+    return _env_int("COUNCIL_EVIDENCE_MAX_URLS", 6)
+
+
+def _search_enabled() -> bool:
+    return os.environ.get("COUNCIL_EVIDENCE_SEARCH", "0").strip().lower() not in {"0", "false", "no", "off", ""}
+
+
+@dataclass
+class VerifiedSource:
+    url: str
+    title: str
+    snippet: str
+    bytes: int
+    fetched_at: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"url": self.url, "title": self.title, "snippet": self.snippet, "bytes": self.bytes, "fetched_at": self.fetched_at}
+
+
+@dataclass
+class EvidenceBundle:
+    verified_sources: list[VerifiedSource] = field(default_factory=list)
+    evidence_errors: list[dict[str, str]] = field(default_factory=list)
+    search_used: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "verified_sources": [s.to_dict() for s in self.verified_sources],
+            "evidence_errors": self.evidence_errors,
+            "search_used": self.search_used,
+        }
+
+
+# --------------------------------------------------------------------------- #
+# SSRF guard                                                                   #
+# --------------------------------------------------------------------------- #
+class BlockedURLError(Exception):
+    pass
+
+
+# Extra special-use ranges that some stdlib versions do not flag via is_private/
+# is_reserved. Defense-in-depth for SSRF (CGNAT, IETF/TEST-NET/benchmark/6to4).
+_EXTRA_BLOCKED = [
+    ipaddress.ip_network("100.64.0.0/10"),    # RFC 6598 CGNAT
+    ipaddress.ip_network("192.0.0.0/24"),     # RFC 6890 IETF protocol assignments
+    ipaddress.ip_network("192.0.2.0/24"),     # TEST-NET-1
+    ipaddress.ip_network("198.51.100.0/24"),  # TEST-NET-2
+    ipaddress.ip_network("203.0.113.0/24"),   # TEST-NET-3
+    ipaddress.ip_network("198.18.0.0/15"),    # RFC 2544 benchmarking
+    ipaddress.ip_network("192.88.99.0/24"),   # 6to4 relay anycast
+    ipaddress.ip_network("64:ff9b::/96"),     # NAT64
+    ipaddress.ip_network("2001:db8::/32"),    # IPv6 documentation
+]
+
+
+def _ip_is_public(ip: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    if (
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_reserved
+        or addr.is_unspecified
+    ):
+        return False
+    for net in _EXTRA_BLOCKED:
+        if addr.version == net.version and addr in net:
+            return False
+    return True
+
+
+def _validate_url(url: str) -> tuple[str, str]:
+    """Return ``(host, scheme)`` if the URL is safe to fetch; else raise.
+
+    Resolves the host and requires EVERY resolved address to be public.
+    """
+    parsed = urllib.parse.urlparse(url)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        raise BlockedURLError(f"scheme not allowed: {scheme or '(none)'}")
+    host = parsed.hostname
+    if not host:
+        raise BlockedURLError("missing host")
+    # A bare IP literal: validate directly.
+    try:
+        ipaddress.ip_address(host)
+        if not _ip_is_public(host):
+            raise BlockedURLError(f"non-public IP: {host}")
+        return host, scheme
+    except ValueError:
+        pass
+    # Hostname: resolve and require ALL addresses public (block DNS rebinding to
+    # a private range tucked behind a public name).
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or (443 if scheme == "https" else 80), proto=socket.IPPROTO_TCP)
+    except socket.gaierror as exc:
+        raise BlockedURLError(f"dns resolution failed: {exc}") from exc
+    resolved = {info[4][0] for info in infos}
+    if not resolved:
+        raise BlockedURLError("no addresses resolved")
+    for ip in resolved:
+        if not _ip_is_public(ip):
+            raise BlockedURLError(f"resolves to non-public IP: {ip}")
+    return host, scheme
+
+
+# --------------------------------------------------------------------------- #
+# fetch                                                                        #
+# --------------------------------------------------------------------------- #
+_TAG_RE = re.compile(r"<(script|style)[^>]*>.*?</\1>", re.DOTALL | re.IGNORECASE)
+_HTML_RE = re.compile(r"<[^>]+>")
+_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.DOTALL | re.IGNORECASE)
+_WS_RE = re.compile(r"\s+")
+
+
+def _html_to_text(raw: str) -> tuple[str, str]:
+    title_m = _TITLE_RE.search(raw)
+    title = _WS_RE.sub(" ", _HTML_RE.sub("", title_m.group(1))).strip() if title_m else ""
+    body = _TAG_RE.sub(" ", raw)
+    body = _HTML_RE.sub(" ", body)
+    body = _WS_RE.sub(" ", body).strip()
+    return title, body
+
+
+def _fetch_one(url: str, *, timeout: float, max_bytes: int, max_redirects: int = 3) -> VerifiedSource:
+    """Fetch a single URL with per-hop SSRF validation. Raises on block/error."""
+    current = url
+    for _hop in range(max_redirects + 1):
+        _validate_url(current)
+        raw, final_url, status, location = _http_get(current, timeout=timeout, max_bytes=max_bytes)
+        if status in (301, 302, 303, 307, 308) and location:
+            current = urllib.parse.urljoin(current, location)
+            continue
+        if status >= 400:
+            raise BlockedURLError(f"http {status}")
+        title, text = _html_to_text(raw)
+        snippet = text[:1500]
+        return VerifiedSource(
+            url=final_url,
+            title=title[:200],
+            snippet=snippet,
+            bytes=len(raw.encode("utf-8", "replace")),
+            fetched_at=datetime.now(timezone.utc).isoformat(),
+        )
+    raise BlockedURLError("too many redirects")
+
+
+def _http_get(url: str, *, timeout: float, max_bytes: int) -> tuple[str, str, int, str | None]:
+    """Return ``(body, final_url, status, location)``. Prefers httpx; else urllib.
+
+    Redirects are NOT auto-followed (caller re-validates each hop).
+    """
+    try:
+        import httpx  # type: ignore
+
+        with httpx.Client(follow_redirects=False, timeout=timeout) as client:
+            resp = client.get(url, headers={"User-Agent": "HermesCouncil/evidence"})
+            body = resp.text[: max_bytes]
+            loc = resp.headers.get("location")
+            return body, str(resp.url), resp.status_code, loc
+    except ImportError:
+        pass
+    req = urllib.request.Request(url, headers={"User-Agent": "HermesCouncil/evidence"})
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):  # noqa: ANN001, ANN002
+            return None
+
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(req, timeout=timeout) as resp:  # nosec - validated above
+            data = resp.read(max_bytes)
+            charset = resp.headers.get_content_charset() or "utf-8"
+            return data.decode(charset, "replace"), resp.geturl(), resp.status, resp.headers.get("location")
+    except urllib.error.HTTPError as exc:
+        loc = exc.headers.get("location") if exc.headers else None
+        return "", url, exc.code, loc
+
+
+# --------------------------------------------------------------------------- #
+# public API                                                                  #
+# --------------------------------------------------------------------------- #
+def fetch_evidence(
+    urls: list[str] | None = None,
+    *,
+    search_query: str | None = None,
+    timeout: float | None = None,
+    max_urls: int | None = None,
+) -> EvidenceBundle:
+    """Fetch supplied URLs (+ optional search results) under SSRF guards."""
+    bundle = EvidenceBundle()
+    timeout = timeout if timeout is not None else _timeout()
+    max_urls = max_urls if max_urls is not None else _max_urls()
+    max_bytes = _max_bytes()
+
+    targets: list[str] = list(urls or [])
+    if search_query and _search_enabled():
+        try:
+            found = _duckduckgo_search(search_query, timeout=timeout)
+            bundle.search_used = True
+            targets.extend(found)
+        except Exception as exc:  # noqa: BLE001
+            bundle.evidence_errors.append({"url": f"search:{search_query}", "reason": str(exc)[:200]})
+
+    seen: set[str] = set()
+    for url in targets:
+        if len(bundle.verified_sources) >= max_urls:
+            break
+        if url in seen:
+            continue
+        seen.add(url)
+        try:
+            bundle.verified_sources.append(_fetch_one(url, timeout=timeout, max_bytes=max_bytes))
+        except Exception as exc:  # noqa: BLE001 — a bad URL must never abort the council
+            bundle.evidence_errors.append({"url": url, "reason": str(exc)[:200]})
+    return bundle
+
+
+_DDG_LINK_RE = re.compile(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"', re.IGNORECASE)
+
+
+# --------------------------------------------------------------------------- #
+# citation / source-quality scoring (F3)                                       #
+# --------------------------------------------------------------------------- #
+# Coarse authority tiers by TLD / known-host class. Heuristic and offline — it
+# ranks reachability + relevance + authority, it does not assert truth.
+_AUTHORITY_TIERS = {
+    1.0: (".gov", ".mil", ".edu", ".int"),
+    0.85: ("nih.gov", "who.int", "ietf.org", "rfc-editor.org", "nist.gov", "iso.org"),
+    0.8: (".ac.uk", ".edu.au", "arxiv.org", "acm.org", "ieee.org", "nature.com", "science.org"),
+    0.6: (".org",),
+    0.5: (".com", ".net", ".io", ".dev"),
+}
+_STOPWORDS = {
+    "the", "a", "an", "and", "or", "of", "to", "in", "is", "are", "for", "on",
+    "with", "that", "this", "it", "as", "be", "by", "at", "from", "we", "should",
+}
+
+
+def _tokens(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) > 2 and w not in _STOPWORDS}
+
+
+def _authority(url: str) -> float:
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    best = 0.4
+    for score, needles in _AUTHORITY_TIERS.items():
+        if any(host.endswith(n) or n in host for n in needles):
+            best = max(best, score)
+    if url.lower().startswith("https://"):
+        best = min(1.0, best + 0.05)
+    return best
+
+
+def score_sources(bundle: "EvidenceBundle", claim: str) -> list[dict[str, Any]]:
+    """Score each verified source 0..1 on reachability+relevance+authority+specificity.
+
+    Deterministic and network-free. Higher means a more credible, on-topic,
+    authoritative citation — used to ranked-order sources and to inform how far
+    the accuracy ceiling may relax.
+    """
+    claim_tokens = _tokens(claim)
+    scored: list[dict[str, Any]] = []
+    for src in bundle.verified_sources:
+        snippet_tokens = _tokens(src.snippet)
+        overlap = (len(claim_tokens & snippet_tokens) / len(claim_tokens)) if claim_tokens else 0.0
+        relevance = min(1.0, overlap * 2.0)  # full credit at 50% term coverage
+        authority = _authority(src.url)
+        specificity = min(1.0, len(src.snippet) / 800.0)
+        reachable = 1.0  # it's in verified_sources, so it was fetched
+        quality = round(0.35 * reachable + 0.30 * relevance + 0.25 * authority + 0.10 * specificity, 4)
+        scored.append({
+            "url": src.url,
+            "title": src.title,
+            "citation_quality": quality,
+            "relevance": round(relevance, 4),
+            "authority": round(authority, 4),
+            "specificity": round(specificity, 4),
+        })
+    scored.sort(key=lambda s: s["citation_quality"], reverse=True)
+    return scored
+
+
+def citation_quality_aggregate(scored: list[dict[str, Any]]) -> float:
+    """Aggregate citation quality (best source dominates, breadth adds a little)."""
+    if not scored:
+        return 0.0
+    top = scored[0]["citation_quality"]
+    breadth = min(1.0, len(scored) / 3.0)
+    return round(min(1.0, top * (0.8 + 0.2 * breadth)), 4)
+
+
+def _duckduckgo_search(query: str, *, timeout: float, limit: int = 5) -> list[str]:
+    """Best-effort DuckDuckGo HTML search → list of public result URLs.
+
+    Each URL is later re-validated by the SSRF guard before fetch.
+    """
+    endpoint = "https://html.duckduckgo.com/html/?q=" + urllib.parse.quote(query)
+    _validate_url(endpoint)
+    raw, _final, status, _loc = _http_get(endpoint, timeout=timeout, max_bytes=_max_bytes())
+    if status >= 400:
+        raise BlockedURLError(f"search http {status}")
+    out: list[str] = []
+    for m in _DDG_LINK_RE.finditer(raw):
+        href = m.group(1)
+        # DDG wraps targets in a redirect; pull out the uddg= param when present.
+        parsed = urllib.parse.urlparse(href)
+        qs = urllib.parse.parse_qs(parsed.query)
+        target = qs.get("uddg", [href])[0]
+        if target.startswith("http"):
+            out.append(target)
+        if len(out) >= limit:
+            break
+    return out

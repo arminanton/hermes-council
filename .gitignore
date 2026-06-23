@@ -1,7 +1,28 @@
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
 *.egg-info/
-dist/
-build/
-.venv/
 .pytest_cache/
+.coverage
+htmlcov/
+
+# Editor / OS
+.DS_Store
+*.swp
+
+# Backup snapshots (any suffix shape)
+*.bak
+*.bak.*
+*.bak-*
+
+# Durable workspace runtime state — ship the skeleton, never the live data.
+workspace/audit/*
+!workspace/audit/.gitkeep
+workspace/runs/*
+!workspace/runs/.gitkeep
+workspace/reports/*
+!workspace/reports/.gitkeep
+workspace/cache/*
+!workspace/cache/.gitkeep
+workspace/state/*
+!workspace/state/.gitkeep

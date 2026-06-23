@@ -1,408 +1,541 @@
 <div align="center">
-  <h1>hermes-council</h1>
 
-  <p><strong>Adversarial preflight and decision review for Hermes Agent.</strong></p>
+# Hermes Council
 
-  <p>
-    Hermes Council is an MCP server that lets
-    <a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a>
-    stress-test plans, diffs, claims, decisions, and risky actions before it acts.
-    It returns structured verdicts, verified evidence snippets, required checks,
-    and DPO preference pairs for evaluator and RL workflows.
-  </p>
+**Durable, adversarial preflight and decision review for Hermes Agent.**
 
-  <p>
-    <a href="https://github.com/Ridwannurudeen/hermes-council/actions/workflows/ci.yml">
-      <img alt="CI" src="https://github.com/Ridwannurudeen/hermes-council/actions/workflows/ci.yml/badge.svg">
-    </a>
-    <a href="https://github.com/Ridwannurudeen/hermes-council/actions/workflows/ci.yml">
-      <img alt="Coverage" src="https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Ridwannurudeen/316e2a72a4089fdb4fddc9980ed1c28b/raw/coverage.json">
-    </a>
-    <img alt="Python" src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white">
-    <img alt="MCP" src="https://img.shields.io/badge/MCP-stdio-10B981">
-    <a href="LICENSE">
-      <img alt="License" src="https://img.shields.io/badge/license-MIT-111827">
-    </a>
-  </p>
+Hermes Council gives an autonomous agent a dedicated judgment layer. Before it
+ships a plan, changes code, accepts a claim, or runs a risky command, it can
+convene a council of independent critic personas that argue, dissent, and then
+synthesize a calibrated, structured verdict — not another long chain-of-thought.
 
-  <p>
-    <a href="#why-it-exists">Why</a> |
-    <a href="#what-it-does">What it does</a> |
-    <a href="#quickstart">Quickstart</a> |
-    <a href="#tools">Tools</a> |
-    <a href="#architecture">Architecture</a> |
-    <a href="#development">Development</a>
-  </p>
+This is a **next-generation rebuild** of the original
+[hermes-council](https://github.com/Ridwannurudeen/hermes-council): same MCP
+contract, but with a durable run daemon, a 24-persona roster, bounded panels and
+presets, anonymous peer review, an engine-enforced accuracy ceiling, multi-lane
+providers, and 24 spawnable Hermes profiles for Kanban orchestration.
+
 </div>
+
+---
 
 ## Why It Exists
 
-Autonomous agents are useful because they act. That is also where they fail.
-The failure mode is not usually a syntax error; it is an overconfident plan, a
-weak claim, an unsafe command, a diff that looks plausible but breaks a boundary,
-or a deployment that should have been stopped by one more adversarial review.
+Autonomous agents fail not on syntax but on judgment: an overconfident plan, a
+weak claim accepted because it sounded authoritative, an unsafe command, a diff
+that looks plausible but breaks a boundary. A single model reviewing its own
+work tends to agree with itself. The Council forces **structured disagreement**
+— multiple lenses that are explicitly told *not* to balance — and a separate
+Arbiter that reads their raw outputs as data and refuses to treat user
+preference as truth.
 
-Hermes Council gives Hermes Agent a dedicated judgment layer. Before the agent
-ships a plan, changes code, accepts a claim, or takes a risky action, it can call
-a council that forces multiple intellectual traditions to argue, dissent, and
-produce a structured final verdict.
+## What Makes This Version Different
 
-The result is not another long chain-of-thought prompt. It is an MCP toolset with
-explicit verdict fields: `allow`, `allow_with_conditions`, `deny`, `top_risks`,
-`required_checks`, `missing_evidence`, `verified_sources`, and `next_actions`.
+| Capability | Original | Hermes Council (this fork) |
+|---|---|---|
+| Personas | 5 | **24** (5 core + 18 anti-sycophancy lenses + sycophancy auditor) |
+| Bounded panels | — | **9** (truth, anti_sycophancy, architecture, ship_gate(+audited), product_strategy, research_review, fast, deep) |
+| Presets | — | **6** (balanced, security, arch, product, research, adversarial) |
+| Anonymous peer review | — | **Yes** — Borda aggregate + disagreement map |
+| Accuracy ceiling | — | **Engine-enforced** (caps confidence when evidence is thin or critics disagree) |
+| Sycophancy audit | — | **Yes** — scores agreement bias, can force a Devil's-Advocate re-deliberation |
+| Provider lanes | OpenRouter/OpenAI | **hermes-native (in-process), codex-cli, copilot-cli, gemini-cli, offline** |
+| Durability | call dies with the connection | **Daemon owns the run** — re-attach, single-flight dedup, self-recovery reaper |
+| Wall-clock safety | read-timeout only | **Hard wall-clock bound** per backend call (kills dripping-stream hangs) |
+| Persona orchestration | — | **24 spawnable `council-*` Hermes profiles** + agent defs for Kanban |
+| RL / DPO signals | DPO pairs + rewards | **Yes** — `CouncilEvaluator`, normalized rewards, DPO pairs from peer-ranking |
+| Evidence retrieval | URL fetch + search | **Yes** — SSRF-guarded fetch + search, **plus citation-quality scoring** that relaxes the ceiling |
+| Transport | stdio | **stdio + streamable-HTTP + SSE MCP + a REST API** |
+| Low-latency gate | — | **`verdict_only`** compact mode |
+| Benchmarks | roadmap | **Council-vs-single-model harness + planted-flaw dataset** |
+| Tool names | `mcp_council_council_*` | **`mcp_council_*`** (clean) + legacy aliases |
+| Layout | pip package | **`./src` (updatable) + `./workspace` (durable user state)** |
 
-## What It Does
+It keeps everything the original shipped at the MCP surface (the same 8 tools,
+`fast/standard/deep` modes, structured verdicts, custom personas, audit logs,
+packaged skills, stdio transport) and extends it.
 
-<table>
-  <tr>
-    <td><strong>Preflight risky actions</strong><br>Review deploys, migrations, file operations, public messages, and other high-stakes actions before execution. Returns a verdict, blocking risks, required checks, and safer alternatives.</td>
-    <td><strong>Review plans and diffs</strong><br>Stress-test implementation plans and code diffs for bugs, missing tests, integration failures, security regressions, and weak assumptions.</td>
-  </tr>
-  <tr>
-    <td><strong>Fact-check claims with evidence</strong><br>Fetch supplied URLs, optionally search the web, pass source snippets to the council, and separate `verified_sources` from model-cited `sources`.</td>
-    <td><strong>Compare decisions</strong><br>Evaluate multiple options against explicit criteria and return one recommended path with risks, evidence gaps, and next actions.</td>
-  </tr>
-  <tr>
-    <td><strong>Run adversarial deliberation</strong><br>Use Advocate, Skeptic, Oracle, Contrarian, and Arbiter personas to expose disagreement and synthesize a calibrated verdict.</td>
-    <td><strong>Produce RL signals</strong><br>Extract DPO preference pairs and normalized rewards from council verdicts for evaluator and training workflows.</td>
-  </tr>
-</table>
+## Headline Features
 
-Supporting features: custom personas, fast/standard/deep modes, optional audit
-logs, packaged Hermes skills, OpenAI-compatible provider support, and stdio MCP
-transport.
-
-## Quickstart
-
-### Install
-
-```bash
-pip install "hermes-council @ git+https://github.com/Ridwannurudeen/hermes-council.git"
-```
-
-For RL/evaluator usage:
-
-```bash
-pip install "hermes-council[rl] @ git+https://github.com/Ridwannurudeen/hermes-council.git"
-```
-
-### Configure Hermes Agent
-
-Add the MCP server to `~/.hermes/config.yaml`:
-
-```yaml
-mcp_servers:
-  council:
-    command: python
-    args: ["-m", "hermes_council.server"]
-```
-
-`hermes-council-server` is also installed as a console script. The `python -m`
-form is recommended because it works even when the Python user scripts directory
-is not on `PATH`.
-
-You can also wire the server up interactively with Hermes Agent's own CLI:
-
-```bash
-hermes mcp add
-```
-
-`hermes mcp add/list/remove/test` writes to the same `mcp_servers` key in
-`~/.hermes/config.yaml`, so either path produces an equivalent config.
-
-Set one provider key:
-
-```bash
-export OPENROUTER_API_KEY=your-key-here
-```
-
-PowerShell:
-
-```powershell
-$env:OPENROUTER_API_KEY = "your-key-here"
-```
-
-Then restart Hermes Agent or run `/reload-mcp`.
-
-### Install Hermes Skills
-
-```bash
-hermes-council install-skills
-```
-
-This copies skill definitions to `~/.hermes/skills/council/`.
-
-### Smoke Test Without Hermes Agent
-
-```bash
-python -m hermes_council.server
-```
-
-The server speaks MCP over stdio, so it waits for JSON-RPC messages. Use this
-mainly to verify that the module entrypoint imports cleanly.
-
-### Use The Evaluator Directly
-
-```python
-import asyncio
-from hermes_council.rl.evaluator import CouncilEvaluator
-
-
-async def main():
-    evaluator = CouncilEvaluator(model="nousresearch/hermes-3-llama-3.1-70b")
-    verdict = await evaluator.evaluate(
-        content="Ship the migration after tests pass.",
-        question="Is this deployment plan safe enough?",
-        criteria=["safety", "rollback", "evidence"],
-    )
-    print(verdict.confidence_score)
-    print(evaluator.normalized_reward(verdict))
-
-
-asyncio.run(main())
-```
-
-## Tools
-
-Hermes Agent exposes MCP tools with a server prefix. With the config above, the
-runtime names are `mcp_council_council_query`,
-`mcp_council_council_gate`, and so on.
-
-| Tool | Purpose | Best Use |
-|------|---------|----------|
-| `council_query` | General adversarial deliberation | Complex questions with no obvious answer |
-| `council_evaluate` | Content quality critique | Research, summaries, specs, and generated answers |
-| `council_gate` | Safety decision | `allow`, `allow_with_conditions`, or `deny` before action |
-| `council_preflight` | Gate with explicit checks | Deployment, migration, irreversible command, public send |
-| `council_review_plan` | Plan review | Implementation plan before coding |
-| `council_review_diff` | Diff review | Code changes before commit or PR |
-| `council_review_claim` | Claim review | Fact-checking with optional evidence retrieval |
-| `council_decision` | Option comparison | Pick one path from two or more options |
-
-### Gate Output
-
-```json
-{
-  "success": true,
-  "verdict": "allow_with_conditions",
-  "allowed": true,
-  "can_proceed_now": false,
-  "required_checks": ["verify rollback", "run dry-run"],
-  "blocking_risks": ["rollback untested"],
-  "safe_alternative": "stage the action first",
-  "action_summary": {
-    "recommendation": "Proceed after verifying rollback and dry-run output.",
-    "top_risks": ["rollback untested"],
-    "missing_evidence": ["dry-run output"],
-    "next_actions": ["run dry-run", "verify rollback"]
-  }
-}
-```
-
-## Council Modes
-
-| Mode | Calls | Use Case |
-|------|-------|----------|
-| `fast` | Skeptic + Arbiter | Cheap pre-checks |
-| `standard` | Advocate + Skeptic + Oracle + Contrarian + Arbiter | Normal review |
-| `deep` | Standard + second Arbiter pass | High-stakes or contentious decisions |
+- **Preflight risky actions** — review deploys, migrations, file ops, public
+  messages before execution. Returns a verdict, blocking risks, required checks,
+  and a safer alternative.
+- **Review plans and diffs** — stress-test implementation plans and code diffs
+  for bugs, missing tests, integration failures, security regressions, weak
+  assumptions.
+- **Stress-test claims and decisions** — fact-check a claim or compare options
+  against explicit criteria and get one recommended path with risks and gaps.
+- **Adversarial deliberation** — 24 lenses across curated panels expose
+  disagreement; the Arbiter synthesizes a calibrated verdict.
+- **Anonymous peer review** — personas rank each other's anonymized outputs
+  (Borda); the Arbiter receives the aggregate ranking and a disagreement map.
+- **Durable & re-attachable** — runs are owned by a long-lived daemon, so a
+  dropped connection never orphans work; an identical re-issue re-attaches or
+  reuses the cached verdict instead of recomputing.
+- **Persona profiles** — every persona is also a spawnable `council-*` Hermes
+  profile + agent definition for Kanban / task orchestration.
 
 ## Architecture
 
 ```text
 Hermes Agent
-    |
-    | MCP stdio tool call
-    v
-hermes-council server
-    |
-    +--> optional evidence retrieval
-    |       - fetch supplied URLs
-    |       - optional DuckDuckGo HTML search
-    |       - block localhost/private IP targets
-    |
-    +--> parallel deliberators
-    |       - Advocate: steel-man the proposal
-    |       - Skeptic: find falsifiers and failure modes
-    |       - Oracle: base rates and empirical grounding
-    |       - Contrarian: challenge the framing
-    |
-    +--> Arbiter
-            - synthesize disagreement
-            - emit structured JSON verdict
-            - produce risks, checks, actions, DPO pairs
+    │  MCP stdio / HTTP / SSE tool call (mcp_council_*)
+    ▼
+hermes-council server (stdio adapter)
+    │  submit + poll (re-attachable by content hash)
+    ▼
+hermes-council daemon  ◄── systemd / auto-start ──► durable result cache
+    │
+    ├─ single-flight dedup        (identical queries share one run)
+    ├─ self-recovery reaper       (per-mode wall-clock ceilings)
+    └─ run_council()
+         ├─ parallel deliberators (panel-selected lenses, one lens each)
+         │     each call is wall-clock bounded (no dripping-stream hangs)
+         ├─ optional sycophancy audit → may force a Devil's-Advocate pass
+         ├─ optional anonymous peer review (Borda ranking + disagreement)
+         └─ Arbiter
+               ├─ separates user-want vs evidence vs safest path vs likely-wrong
+               ├─ applies the accuracy ceiling
+               └─ emits the structured JSON verdict
 ```
 
-The server uses an OpenAI-compatible async client. It tries JSON mode first and
-falls back to text parsing when a provider rejects `response_format`.
+If the daemon is unreachable the adapter transparently falls back to in-process
+deliberation, so the council never goes dark.
 
-## Evidence Model
+### Call flow
 
-`evidence_search=true` runs retrieval before persona calls.
-
-| Field | Meaning |
-|-------|---------|
-| `verified_sources` | URLs actually fetched and summarized by Hermes Council |
-| `sources` | URLs cited by model outputs |
-| `evidence_errors` | Non-fatal retrieval errors from the evidence layer |
-
-Security boundaries:
-
-- Only `http` and `https` URLs are fetched.
-- Localhost, private IPs, link-local IPs, multicast, reserved, and unspecified
-  IPs are blocked before fetch.
-- Set `COUNCIL_EVIDENCE_SEARCH=0` to disable DuckDuckGo search while still
-  allowing supplied public URLs to be fetched.
-
-## Configuration
-
-API key priority is:
-
-```text
-COUNCIL_API_KEY > OPENROUTER_API_KEY > NOUS_API_KEY > OPENAI_API_KEY
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Client
+    participant Adapter
+    participant Daemon
+    participant Cache
+    participant Worker
+    participant LLM
+    Note over Client,LLM: Adapter = MCP stdio/http/sse or REST /v1 · Worker = run_council() · LLM = model lane(s)
+    Client->>Adapter: tool call (query / gate / ...)
+    Adapter->>Adapter: normalize name + hash args
+    Adapter->>Daemon: submit(tool, args)
+    Daemon->>Cache: lookup by content hash
+    alt cached verdict (fresh)
+        Cache-->>Daemon: result
+        Daemon-->>Adapter: cached (instant)
+    else identical run in flight
+        Daemon-->>Adapter: re-attach to running job
+    else new run
+        Daemon->>Worker: dispatch (bounded worker pool)
+        opt evidence_search
+            Worker->>Worker: SSRF-guarded fetch + citation scoring
+        end
+        Worker->>LLM: deliberators (parallel, per-persona lanes)
+        LLM-->>Worker: critiques
+        opt peer_review
+            Worker->>LLM: anonymous Borda ranking
+            LLM-->>Worker: ballots
+        end
+        Worker->>LLM: arbiter synthesis + accuracy ceiling
+        LLM-->>Worker: structured verdict
+        Worker-->>Cache: persist result
+        Worker-->>Daemon: result
+        Daemon-->>Adapter: result
+    end
+    Adapter-->>Client: JSON verdict
+    Note over Daemon,Worker: self-recovery reaper bounds any stuck run by per-mode ceiling
+    Note over Adapter,Daemon: daemon unreachable means the adapter runs in-process (never goes dark)
 ```
 
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `COUNCIL_API_KEY` | Council-specific API key | unset |
-| `OPENROUTER_API_KEY` | OpenRouter API key | unset |
-| `NOUS_API_KEY` | Nous API key | unset |
-| `OPENAI_API_KEY` | OpenAI API key | unset |
-| `COUNCIL_BASE_URL` | Base URL when `COUNCIL_API_KEY` is used | `https://openrouter.ai/api/v1` |
-| `OPENAI_BASE_URL` | Base URL when `OPENAI_API_KEY` is used | `https://api.openai.com/v1` |
-| `COUNCIL_MODEL` | Model for persona calls | `nousresearch/hermes-3-llama-3.1-70b` |
-| `COUNCIL_TIMEOUT` | LLM request timeout in seconds | `60` |
-| `COUNCIL_CONFIG` | Custom persona config path | `~/.hermes-council/config.yaml` |
-| `COUNCIL_EVIDENCE_SEARCH` | Enable web search evidence retrieval | `1` |
-| `COUNCIL_EVIDENCE_TIMEOUT` | Evidence fetch timeout in seconds | `8` |
-| `COUNCIL_AUDIT_LOG` | Write local JSON audit records | `0` |
-| `COUNCIL_AUDIT_DIR` | Audit record directory | `~/.hermes-council/audit` |
+The REST API (`/v1/council/{tool}`) and the MCP transports share this exact
+path — see [`examples/api_usage.md`](examples/api_usage.md) and
+[`openapi.yaml`](openapi.yaml).
+
+## Quickstart
+
+This build ships as a self-contained project, not a pip package — `./src` holds
+the updatable runtime, `./workspace` holds durable user state that survives
+updates.
+
+### 1. Point Hermes at the council MCP server
+
+Add to `~/.hermes/config.yaml`:
+
+```yaml
+mcp_servers:
+  council:
+    command: /path/to/council/src/bin/hermes-council-server
+    env:
+      COUNCIL_SRC: /path/to/council/src
+      COUNCIL_WORKSPACE: /path/to/council/workspace
+      COUNCIL_PROVIDER: hermes          # reuse your configured Hermes model
+      COUNCIL_HERMES_TIMEOUT: "180"     # per-call wall-clock bound (seconds)
+      COUNCIL_MAX_PARALLEL: "3"
+```
+
+`COUNCIL_PROVIDER=hermes` reuses whatever model/provider/auth Hermes already has
+(Copilot, Codex, OpenRouter, direct keys). To use an external CLI lane instead,
+set `COUNCIL_PROVIDER` to `codex-cli`, `copilot-cli`, or `gemini-cli`.
+
+Then restart Hermes Agent or run `/reload-mcp`. Tools appear with clean names —
+`mcp_council_query`, `mcp_council_gate`, and so on (the legacy
+`mcp_council_council_*` aliases remain available for back-compat; set
+`COUNCIL_LEGACY_TOOL_NAMES=0` to hide them once nothing depends on them).
+
+### 2. (Optional) Run the durable daemon
+
+The adapter auto-starts the daemon on first use, but for always-warm,
+self-healing operation run it under a supervisor:
+
+```bash
+# one-off
+council/run-daemon.sh
+
+# or as a systemd user service (Restart=always)
+systemctl --user enable --now council-daemon.service
+
+# status
+council/src/bin/hermes-council-server --daemon-status
+```
+
+### 3. (Optional) Install persona profiles for Kanban orchestration
+
+```bash
+# installs council-<persona> profiles + agent defs into your HERMES_HOME
+hermes-council install              # or: --dry-run to preview
+hermes-council install --provider copilot --model claude-opus-4.7   # pin a lane
+```
+
+This creates 24 `council-*` Hermes profiles (e.g. `council-skeptic`,
+`council-arbiter`) that share your main auth/config but keep clean per-persona
+state, plus canonical agent definitions under `<HERMES_HOME>/agents/`. They are
+optional — the MCP tools work without them.
+
+### 4. (Optional) Install the usage skills
+
+The packaged skills (including `using-hermes-council`, which teaches an agent how
+to drive every tool/mode/panel) live under `src/defaults/skills/council/`. Sync
+them into your Hermes skills directory through your normal skill-install step.
+
+## Tools
+
+Tool names are short; under the `council` server they surface in Hermes as
+`mcp_council_query` etc. (legacy `council_*` aliases also work).
+
+| Tool | Purpose | Best use |
+|------|---------|----------|
+| `query` | General adversarial deliberation | Complex questions with no obvious answer |
+| `gate` | Fast safety decision | `allow` / `conditional` / `deny` before an action |
+| `preflight` | Gate with explicit checks | Deploy, migration, irreversible command |
+| `review_plan` | Plan review | Implementation plan before coding |
+| `review_diff` | Diff review | Code changes before commit or PR |
+| `review_claim` | Claim review | Fact-check / stress-test a statement |
+| `decision` | Option comparison | Pick one path from several |
+| `evaluate` | Content quality critique | Specs, research, generated answers |
+
+`query` and `gate` also accept `verdict_only=true` → a compact
+`{verdict, confidence, required_checks, safe_alternative, ...}` (no raw
+deliberations) for low-latency gating. `query` accepts `evidence_search=true`
+(+ optional `evidence_urls`) to fetch and cite verified sources.
+
+### Modes
+
+| Mode | Deliberators | Use |
+|------|-------------|-----|
+| `fast` | 1 critic + Arbiter | Cheap pre-checks and gates |
+| `standard` | 3 critics + Arbiter | Default review |
+| `deep` | 4 critics + second Arbiter pass | High-stakes or contentious decisions |
+
+### Panels and presets
+
+Pass `panel=` for a curated lens set, or `preset=` for a friendly alias:
+
+- `truth` (`balanced`) · `anti_sycophancy` (`adversarial`) · `architecture`
+  (`arch`) · `ship_gate` / `ship_gate_audited` (`security`) · `product_strategy`
+  (`product`) · `research_review` (`research`)
+
+Panels keep runs **bounded** — `standard` council never accidentally invokes all
+24 personas. For a hard decision, add `peer_review=true`.
+
+## Output Contract
+
+Every deliberator returns a single JSON object:
+
+```jsonc
+{
+  "claim": "...",                 "confidence": 0.0,
+  "evidence": [],                 "assumptions": [],
+  "falsifier": "...",             "user_agreement_risk": "...",
+  "best_counterargument": "...",  "key_points": [],  "sources": []
+}
+```
+
+The Arbiter returns the synthesis, which **separates** the questions a single
+model usually blurs together:
+
+```jsonc
+{
+  "what_user_seems_to_want": "...",
+  "what_evidence_supports": "...",
+  "safest_reversible_path": "...",
+  "most_likely_wrong_point": "...",
+  "fastest_uncertainty_reducing_check": "...",
+  "accuracy_ceiling_applied": true,
+  "accuracy_ceiling_reason": "no critic attached verifiable sources",
+  "verdict": "conditional",
+  "required_checks": ["..."],
+  "safe_alternative": "..."
+}
+```
+
+The **accuracy ceiling** is engine-enforced, not model self-reported: confidence
+is capped when no sources are attached, mean critic confidence is low, critics
+disagree sharply, or any pass returned unparseable output. A polished but
+unsupported answer cannot earn a high score.
 
 ## Personas
 
-| Persona | Tradition | Role |
-|---------|-----------|------|
-| Advocate | Steel-manning | Builds the strongest case for the proposal |
-| Skeptic | Popperian falsificationism | Finds the observation that would kill the claim |
-| Oracle | Empirical base-rate reasoning | Grounds the debate in history and data |
-| Contrarian | Kuhnian paradigm critique | Rejects the framing and proposes alternatives |
-| Arbiter | Bayesian synthesis | Updates on all arguments and emits the final verdict |
+**Core (5):** Advocate · Skeptic · Oracle · Contrarian · Arbiter.
 
-### Custom Personas
+**Anti-sycophancy lenses (18):** Evidence Auditor · Assumption Hunter ·
+Pre-mortem Analyst · Devil's Advocate · Simplicity Champion · Budget Hawk ·
+Chief of Staff · Security Auditor · Compliance Officer · Scalability Architect ·
+Maintainability Advocate · DX Critic · User Advocate · Design Critic · Business
+Strategist · Innovation Explorer · Methodologist · Harsh Referee.
 
-Create `~/.hermes-council/config.yaml`:
+**Auditor (1):** Sycophancy Auditor — scores agreement bias and can force a
+Devil's-Advocate re-deliberation before synthesis.
 
-```yaml
-personas:
-  security_analyst:
-    tradition: "Adversarial security thinking"
-    system_prompt: "You are a security analyst. Evaluate every claim for attack vectors, failure modes, and adversarial scenarios."
-    scoring_weights:
-      threat_assessment: 0.4
-      evidence: 0.3
-      rigor: 0.3
-    tags: ["security", "adversarial"]
+Each persona holds exactly one lens and is told *not* to balance — balancing is
+the Arbiter's job. Add or override personas in
+`workspace/personas/persona-roster.yaml`; add panels in
+`workspace/panels/panels.yaml`. Workspace overrides never touch `./src`.
+
+## Configuration
+
+Set in the MCP server `env` block (or the environment):
+
+| Variable | Description | Default |
+|---|---|---|
+| `COUNCIL_PROVIDER` | Backend lane: `hermes`, `codex-cli`, `copilot-cli`, `gemini-cli`, `offline` | `offline` |
+| `COUNCIL_MODEL` | Model for persona calls | provider default |
+| `COUNCIL_HERMES_TIMEOUT` | Per-call wall-clock bound (s) for the `hermes` lane | `150` |
+| `COUNCIL_MAX_PARALLEL` | Max parallel deliberators | `3` |
+| `COUNCIL_SRC` | Path to the updatable source tree | auto |
+| `COUNCIL_WORKSPACE` | Path to durable user state | `<src>/../workspace` |
+| `COUNCIL_DAEMON` | `0` disables daemon delegation (always in-process) | `1` |
+| `COUNCIL_DAEMON_MAX_JOBS` | Daemon worker concurrency | `4` |
+| `COUNCIL_RESULT_TTL` | Cached-verdict reuse window (s) | `900` |
+| `COUNCIL_CEILING_FAST` / `_STANDARD` / `_DEEP` | Reaper wall-clock ceilings (s) | `420` / `900` / `1500` |
+| `COUNCIL_ARBITER_MODEL` / `COUNCIL_DELIBERATOR_MODEL` | Per-role model lane override | run default |
+| `COUNCIL_MODEL_<PERSONA>` | Per-persona model lane (e.g. `COUNCIL_MODEL_SKEPTIC`) | per-role/default |
+| `COUNCIL_EVIDENCE_SEARCH` | Enable DuckDuckGo evidence search | `0` |
+| `COUNCIL_LEGACY_TOOL_NAMES` | Expose `council_*` tool aliases | `1` |
+| `COUNCIL_HTTP_HOST` / `COUNCIL_HTTP_PORT` | Bind for `--http`/`--sse`/`--api` | `127.0.0.1` / `8848` |
+| `COUNCIL_API_TOKEN` | Bearer token for the REST API | unset (open on loopback) |
+
+### Per-persona model lanes
+
+Run different personas on different models — e.g. a strong Arbiter over cheap
+critics, or a code-specialized model for the security lens:
+
+```bash
+COUNCIL_ARBITER_MODEL=claude-opus-4.7 \
+COUNCIL_DELIBERATOR_MODEL=claude-haiku-4.5 \
+COUNCIL_MODEL_SECURITYAUDITOR=gpt-5.3-codex \
+  hermes-council-server
 ```
 
-Custom personas merge with the defaults. Use the same name to override a default.
+Resolution order per persona: roster `provider`/`model` field → `COUNCIL_*_<PERSONA>`
+→ `COUNCIL_ARBITER_*` / `COUNCIL_DELIBERATOR_*` → run default. Each result's
+`meta.lanes` / `meta.distinct_models` report exactly what every persona used.
+
+The daemon is what makes this build safe for many agents to share:
+
+- **Re-attach** — a run is keyed by a content hash and owned by the daemon. If
+  the agent's connection drops mid-call, the work keeps running; the re-issue
+  re-attaches to the same run or its cached result.
+- **Single-flight** — identical concurrent queries collapse to one computation,
+  so five agents asking the same thing don't fan out into five full panels.
+- **Self-recovery reaper** — a run that exceeds its per-mode ceiling is turned
+  into a cached error instead of an unbounded hang; nothing needs killing.
+- **Wall-clock bound** — each backend call is abandoned past a hard deadline,
+  defeating the dripping-stream/read-timeout class of multi-thousand-second hang.
+
+Inspect live runs anytime: `hermes-council-server --daemon-status`.
+
+## RL / Evaluator, Evidence, and Transports
+
+**RL / DPO signals.** Use the Council as a reward + preference source:
+
+```python
+from hermes_council.rl import CouncilEvaluator
+ev = CouncilEvaluator(mode="standard", peer_review=True)
+v = ev.evaluate(content="Ship after tests pass.", question="Safe to deploy?", criteria=["safety", "rollback"])
+reward = ev.normalized_reward(v)     # float in [-1, 1], damped by the accuracy ceiling
+pairs  = ev.dpo_pairs(v.raw)         # [{prompt, chosen, rejected, margin}] from peer ranking
+```
+
+**Evidence + citations (SSRF-guarded).** Set `evidence_search=true` (and/or pass
+`evidence_urls`). The engine fetches public URLs only — loopback, private,
+link-local, CGNAT, and cloud-metadata IPs are blocked *before* any request and
+re-checked on every redirect — strips them to snippets, and scores citation
+quality. Results separate `verified_sources` (we fetched) from model `sources`,
+and high-quality citations relax the accuracy ceiling. Web search is off by
+default (`COUNCIL_EVIDENCE_SEARCH=1` to enable).
+
+**Transports.** Beyond stdio MCP:
+
+```bash
+hermes-council-server --http   # streamable-HTTP MCP   (COUNCIL_HTTP_HOST/PORT)
+hermes-council-server --sse    # SSE MCP
+hermes-council-server --api    # plain REST: POST /v1/council/{tool}, GET /v1/health|daemon/status|runs
+```
+
+The REST API delegates to the same durable daemon and supports an optional
+`COUNCIL_API_TOKEN` bearer. Bind loopback + reverse-proxy for remote exposure.
+
+**Audit & calibration.** `hermes-council audit list|show <key>` inspects any past
+verdict from the durable cache; `hermes-council stats` reports verdict mix,
+mean confidence, and accuracy-ceiling rate. `hermes-council smoke` runs a live
+gate+query through the configured lane.
+
+**Benchmarks.** `python -m hermes_council.benchmarks.run_benchmark --live`
+compares Council vs single-model critique on a planted-flaw dataset. Two sets
+ship: an obvious-flaw set and a `subtle_dataset.json` of plausible-but-wrong
+claims; `--neutral-single` gives the single-model baseline a plain prompt
+("just ask your model"), `--offline` validates the harness deterministically.
+
+*Illustrative run (claude-haiku-4.5, standard mode):* on both the obvious set
+(adversarial single prompt) and the subtle set (neutral single prompt),
+single-model and Council both caught **100%** of flaws — a strong modern model
+already surfaces these when asked. The Council's **measurable edge is
+calibration and structure**: it returns confidence matched to severity (e.g.
+0.12 for an unsupported claim via the accuracy ceiling; 0.44 for a debatable
+caching call; 0.95 for clear violations) plus machine-actionable
+`deny`/`conditional` verdicts with `required_checks` and a `safe_alternative` —
+where a single model returns undifferentiated prose. The catch-rate gap widens
+with weaker models, subtler adversarial traps, and when a consumer needs a
+structured verdict rather than an essay. (We report parity honestly rather than
+manufacture a gap — that is the council's whole point.)
+
+## Honest Limitations
+
+- `verified`/parsed does not mean *true* — the Arbiter still weighs evidence, and
+  the falsifier + fastest-check fields exist because the council can be wrong.
+- Citation-quality scoring is a heuristic (reachability + relevance + authority +
+  specificity); it ranks credibility, it does not prove correctness.
+- The council adds latency and token cost; use `fast`/`gate`/`verdict_only` for
+  routine checks.
+- JSON-field compliance depends on the model; fallback text parsing is built in.
+- DuckDuckGo HTML search can change; supplied URLs are more reliable than search.
+- Offline benchmark numbers only validate the harness — real catch-rate
+  comparisons require `--live` with a provider key.
+
+### Roadmap
+
+- Source recency/date extraction for citation scoring.
+- Live-provider CI smoke gated on a secret.
+- Published benchmark results across providers and model tiers.
 
 ## Project Layout
 
+```mermaid
+graph TD
+    ROOT["council/"] --> SRC["src/ — updatable runtime (ships releases)"]
+    ROOT --> WS["workspace/ — durable user state (survives updates)"]
+    ROOT --> EX["examples/ — usage + integration guides"]
+    ROOT --> API_SPEC["openapi.yaml — REST API spec"]
+    ROOT --> DOCS["README · LICENSE · run-daemon.sh"]
+
+    SRC --> BIN["bin/hermes-council-server"]
+    SRC --> LIB["libs/hermes_council/"]
+    SRC --> DEF["defaults/ — personas · panels · profiles · skills"]
+    SRC --> TST["tests/ + benchmarks dataset"]
+
+    LIB --> CORE["server.py · deliberation.py · client.py · runstore.py"]
+    LIB --> DUR["daemon.py · daemon_client.py — durability"]
+    LIB --> FEAT["evidence.py · peer_review.py · sycophancy.py · profiles.py"]
+    LIB --> IFACE["api.py · cli.py · audit.py"]
+    LIB --> RL["rl/ — CouncilEvaluator (rewards + DPO)"]
+    LIB --> BENCH["benchmarks/ — matrix + council-vs-single harness"]
+
+    WS --> WSD["personas/ · panels/ · config/ · audit/ · runs/ · state/"]
+    EX --> EXD["integrations · api_usage · benchmark_matrix · plan/diff/gate"]
+```
+
+Annotated tree:
+
 ```text
-hermes-council/
-  src/hermes_council/
-    server.py          # FastMCP stdio server and public tool handlers
-    deliberation.py    # persona orchestration, modes, JSON negotiation, DPO pairs
-    evidence.py        # URL/search evidence retrieval and SSRF guards
-    audit.py           # optional local JSON verdict logs
-    client.py          # provider config and AsyncOpenAI singleton
-    personas.py        # default and custom persona definitions
-    schemas.py         # Pydantic models for structured model output
-    parsing.py         # fallback text parsers for non-JSON providers
-    cli.py             # skill installer
-    rl/evaluator.py    # direct evaluator API for reward and DPO workflows
-  skills/council/      # packaged Hermes skill definitions
-  examples/            # Atropos/Ouroboros evaluator example
-  tests/               # unit, integration, packaging, and MCP runtime tests
-  docs/plans/          # original design and implementation notes
-```
-
-## Development
-
-```bash
-git clone https://github.com/Ridwannurudeen/hermes-council.git
-cd hermes-council
-pip install -e ".[dev]"
-python -m pytest -q
-```
-
-Useful checks:
-
-```bash
-python -m pytest -q
-python -m ruff check src tests
-python -m pytest --cov=hermes_council --cov-report=term-missing -q
-python -m pip wheel --no-deps . -w dist
+council/
+  src/                      # updatable runtime (ships releases)
+    bin/hermes-council-server
+    libs/hermes_council/
+      server.py             # MCP adapter (stdio/http/sse) — delegates to daemon
+      daemon.py             # durable run owner (unix socket, reaper, dedup)
+      daemon_client.py      # adapter↔daemon client + auto-start
+      runstore.py           # content-hash store, cache, cancel, ceilings
+      deliberation.py       # panels/modes orchestration + Arbiter + evidence wiring
+      peer_review.py        # anonymous Borda peer ranking
+      personas.py           # roster/panel/preset resolution
+      profiles.py           # council-* profile + agent-def installer
+      client.py             # provider lanes + wall-clock bound
+      evidence.py           # SSRF-guarded fetch/search + citation scoring
+      api.py                # REST API (starlette/uvicorn) + OpenAPI serving
+      audit.py              # run-cache inspection + calibration stats
+      cli.py                # hermes-council CLI (install/audit/stats/smoke/…)
+      rl/evaluator.py       # CouncilEvaluator: rewards + DPO pairs
+      benchmarks/           # feature_matrix + council-vs-single harness + datasets
+      prompts.py / parsing.py / schemas.py / sycophancy.py / resources.py
+    defaults/
+      personas/persona-roster.yaml   panels/panels.yaml   profiles/index.yaml
+      skills/council/                # packaged skills (incl. using-hermes-council)
+    tests/                  # offline pytest suite (67) + daemon control suite
+  workspace/                # durable user state (survives updates)
+    personas/  panels/  config/  audit/  runs/  state/
+  examples/                 # integrations.md · api_usage.md · benchmark_matrix.md
+                            #   plan_review.md · diff_review.md · gate_and_evidence.md
+  openapi.yaml              # REST API spec (served at /openapi.json)
+  run-daemon.sh             # daemon launcher
+  README.md  LICENSE
 ```
 
 ## Verification
 
-The test suite covers:
+```bash
+# offline, deterministic — no network, no provider key
+COUNCIL_SRC=$PWD/src COUNCIL_WORKSPACE=$PWD/workspace PYTHONPATH=$PWD/src/libs \
+  python -m pytest src/tests/ -q
+python src/tests/test_daemon_control.py    # daemon: dedup, cache, cancel, reaper, fallback
 
-- MCP stdio server startup via `python -m hermes_council.server`
-- tool discovery for all council tools
-- Hermes-compatible no-key failure behavior
-- gate verdict semantics
-- evidence retrieval and private-network URL blocking
-- packaged skill installation from a wheel
-- audit log writing
-- custom persona loading
-- JSON-mode and fallback parsing paths
+# smoke a real verdict (uses your configured lane)
+src/bin/hermes-council-server --call-tool gate \
+  --args-json '{"action":"deploy","risk_level":"low"}'
+```
 
-## Honest Limitations
+## Documentation & Examples
 
-- A real provider key is required for actual model-backed verdicts.
-- DuckDuckGo HTML search can change; supplied URLs are more reliable than search
-  results.
-- `verified_sources` proves retrieval, not truth. The Arbiter still weighs the
-  evidence.
-- The server is stdio MCP only. There is no hosted HTTP service in this repo.
-- The council adds latency and token cost. Use `fast` mode for routine preflight.
-- Model compliance with JSON fields depends on provider/model behavior, though
-  fallback parsing is implemented.
+- [`examples/integrations.md`](examples/integrations.md) — register the MCP in
+  Claude Desktop/Code, GitHub Copilot, VS Code, Cursor, Gemini CLI, Codex CLI,
+  Antigravity (agy), Zed, IntelliJ/JetBrains, and over HTTP/SSE.
+- [`examples/api_usage.md`](examples/api_usage.md) + [`openapi.yaml`](openapi.yaml)
+  (served at `/openapi.json` and `/openapi.yaml`) — REST API: curl, Python,
+  in-process, and HTTP/SSE MCP.
+- [`examples/benchmark_matrix.md`](examples/benchmark_matrix.md) — measured
+  capability + latency matrix across every mode/panel/preset/feature.
+- [`examples/plan_review.md`](examples/plan_review.md),
+  [`diff_review.md`](examples/diff_review.md),
+  [`gate_and_evidence.md`](examples/gate_and_evidence.md) — task-shaped walkthroughs.
 
-## Roadmap
+Regenerate the matrix anytime:
+`python -m hermes_council.benchmarks.feature_matrix --live --markdown`.
 
-- [ ] Add a live-provider smoke workflow that runs only when a CI secret is present.
-- [ ] Add source ranking and citation-quality scoring for evidence snippets.
-- [ ] Add a compact verdict-only mode for very low-latency gates.
-- [ ] Add optional HTTP/streamable MCP transport.
-- [ ] Add first-class examples for Hermes Agent plan review and diff review sessions.
-- [ ] Add benchmark fixtures comparing council review against single-model critique.
+## Credits
 
-## Origin
-
-This project was built in response to feedback on
-[hermes-agent PR #848](https://github.com/NousResearch/hermes-agent/pull/848),
-where the adversarial council concept was proposed as a core subsystem. The
-recommendation was to rebuild it as an external MCP server to avoid core tool
-injection, provider bypass, hidden LLM costs, and brittle parsing.
-
-A follow-up integration PR proposing a commented config stub inside hermes-agent
-([NousResearch/hermes-agent#1972](https://github.com/NousResearch/hermes-agent/pull/1972))
-was **closed on 2026-05-11** — the maintainers do not bundle third-party MCP
-server references in `cli-config.yaml.example` or `optional-skills/` to avoid
-endorsing one community server over others. Install standalone via the
-[Quickstart](#quickstart) above; the server is designed to run that way.
-
-## Contributing
-
-- Keep MCP tool outputs structured and backward-compatible where possible.
-- Add tests for every new tool field or runtime boundary.
-- Use `python -m hermes_council.server` in docs and integration examples.
-- Keep provider-specific behavior behind OpenAI-compatible client settings.
-- Run tests, lint, coverage, and wheel packaging checks before opening a PR.
+Built on the adversarial-council concept from
+[NousResearch/hermes-agent #848](https://github.com/NousResearch/hermes-agent/pull/848)
+and the original [Ridwannurudeen/hermes-council](https://github.com/Ridwannurudeen/hermes-council).
+This fork adds the durability daemon, expanded roster/panels, peer review,
+accuracy ceiling, multi-lane providers, and persona profiles.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT.
