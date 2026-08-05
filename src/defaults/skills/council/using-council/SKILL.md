@@ -45,7 +45,8 @@ the latency/token cost outweighs the value. Council calls take real time
 
 - The `council` MCP server must be configured in `~/.hermes/config.yaml`
   (`mcp_servers.council`). Tools then appear with the server prefix, e.g.
-  `mcp_council_council_query`, `mcp_council_council_gate`.
+  `mcp_council_query`, `mcp_council_gate` (the legacy double-prefixed
+  `mcp_council_council_*` aliases remain for back-compat).
 - A working model/provider for the council's backend lane (the `hermes` lane
   reuses your configured Hermes model; CLI lanes use codex/copilot/gemini).
 - Optional: install the persona profiles for Kanban orchestration
