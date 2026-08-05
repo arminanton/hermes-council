@@ -536,7 +536,7 @@ council/
     defaults/
       personas/persona-roster.yaml   panels/panels.yaml   profiles/index.yaml
       skills/council/                # packaged skills (incl. using-council)
-    tests/                  # offline pytest suite (67) + daemon control suite
+    tests/                  # offline pytest suite (230) + daemon control suite
   workspace/                # durable user state (survives updates)
     personas/  panels/  config/  audit/  runs/  state/
   examples/                 # integrations.md · api_usage.md · benchmark_matrix.md

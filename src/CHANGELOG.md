@@ -30,6 +30,60 @@ under Hermes, the Copilot CLI, Codex, or any orchestrator.
   config path `~/.hermes-council/config.yaml` → `~/.council/config.yaml`.
 - Docs and skills de-branded to the harness-neutral name **Council**.
 
+## 1.1.0 — Opt-in anti-sycophancy rigor for gate-class tools
+
+Adds env-controlled rigor knobs to the `gate` and `preflight` tools so an
+operator (or an autopilot's terminal gate) can dial up anti-sycophancy strength
+for the decisions that matter most, without making routine high-frequency gates
+slower or more expensive. Backward compatible: defaults are unchanged.
+
+### Added
+- **`COUNCIL_GATE_MODE`** (`fast`/`standard`/`deep`, default `fast`): deliberation
+  depth for gate-class calls. `deep` adds the contrarian lens and a second
+  Arbiter pass that rechecks agreement bias.
+- **`COUNCIL_GATE_PEER_REVIEW`** (`0`/`1`, default `0`): adds the anonymous Borda
+  peer-ranking pass to gate-class calls — the structural anti-sycophancy lever.
+- **`COUNCIL_GATE_PANEL`** (default unset): run a named panel for gate-class
+  calls, e.g. `ship_gate_audited` (security/compliance/pre-mortem/oracle/evidence
+  + sycophancy auditor, second pass, accuracy ceiling).
+- Recommended strong terminal gate:
+  `COUNCIL_GATE_MODE=deep COUNCIL_GATE_PEER_REVIEW=1 COUNCIL_GATE_PANEL=ship_gate_audited`.
+
+### Notes
+- Defaults preserve the original behavior exactly (`mode=fast`, no peer review,
+  no panel), so existing callers are unaffected.
+- A configured `COUNCIL_GATE_PANEL` that the running config has not loaded
+  degrades to mode-only rigor instead of raising — the gate stays fail-safe.
+- `verdict_only=true` still forces the compact low-latency path and overrides
+  the rigor opt-in.
+
+## 1.0.0 — First public release
+
+First public, installable release of this next-generation rebuild. It is a
+substantially rewritten and extended derivative of the original
+[hermes-council](https://github.com/Ridwannurudeen/hermes-council) (v0.1.1):
+same MCP contract, new engine.
+
+### Packaging
+- Self-contained project layout (`./src` updatable runtime + `./workspace`
+  durable user state); ships with an empty workspace skeleton.
+- Portable launchers deriving all paths from their own location; `LICENSE` (MIT)
+  preserving the original copyright notice. Offline pytest suite runs from a
+  fresh clone with no provider key.
+
+### Carried forward (from the 0.2.x–0.4.x rebuild line)
+- Real persona deliberation engine (no hollow/canned verdicts).
+- Host-native backend reusing the user's configured provider/model/auth; plus
+  codex-cli / copilot-cli / gemini-cli / offline lanes and per-persona model lanes.
+- Durable, re-attachable run daemon: single-flight dedup, result cache,
+  self-recovery reaper, hard wall-clock bounds.
+- Curated 24-persona roster, 9 bounded panels (incl. `ship_gate_audited`), 6 presets.
+- Anonymous peer review (Borda), engine-enforced accuracy ceiling, sycophancy auditing.
+- SSRF-guarded evidence fetch/search with citation-quality scoring.
+- stdio + streamable-HTTP + SSE MCP transports and a REST API.
+- RL/DPO signals (`CouncilEvaluator`), council-vs-single benchmark harness.
+- 24 spawnable `council-*` profiles + agent defs for Kanban orchestration.
+
 ## 0.3.0 — Real persona deliberation
 
 The deliberation engine previously called the model and then discarded its
