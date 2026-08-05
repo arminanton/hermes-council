@@ -21,7 +21,7 @@ providers, and 24 spawnable persona profiles for Kanban orchestration.
 
 ---
 
-## Why It Exists
+## 💡 Why It Exists
 
 Autonomous agents fail not on syntax but on judgment: an overconfident plan, a
 weak claim accepted because it sounded authoritative, an unsafe command, a diff
@@ -31,7 +31,7 @@ work tends to agree with itself. The Council forces **structured disagreement**
 Arbiter that reads their raw outputs as data and refuses to treat user
 preference as truth.
 
-## What Makes This Version Different
+## 🚀 What Makes This Version Different
 
 | Capability | Original | Council (this fork) |
 |---|---|---|
@@ -58,27 +58,27 @@ It keeps everything the original shipped at the MCP surface (the same 8 tools,
 `fast/standard/deep` modes, structured verdicts, custom personas, audit logs,
 packaged skills, stdio transport) and extends it.
 
-## Headline Features
+## ✨ Headline Features
 
-- **Preflight risky actions** — review deploys, migrations, file ops, public
+- 🛫 **Preflight risky actions** — review deploys, migrations, file ops, public
   messages before execution. Returns a verdict, blocking risks, required checks,
   and a safer alternative.
-- **Review plans and diffs** — stress-test implementation plans and code diffs
+- 🔍 **Review plans and diffs** — stress-test implementation plans and code diffs
   for bugs, missing tests, integration failures, security regressions, weak
   assumptions.
-- **Stress-test claims and decisions** — fact-check a claim or compare options
+- ✅ **Stress-test claims and decisions** — fact-check a claim or compare options
   against explicit criteria and get one recommended path with risks and gaps.
-- **Adversarial deliberation** — 24 lenses across curated panels expose
+- 🎭 **Adversarial deliberation** — 24 lenses across curated panels expose
   disagreement; the Arbiter synthesizes a calibrated verdict.
-- **Anonymous peer review** — personas rank each other's anonymized outputs
+- 🗳️ **Anonymous peer review** — personas rank each other's anonymized outputs
   (Borda); the Arbiter receives the aggregate ranking and a disagreement map.
-- **Durable & re-attachable** — runs are owned by a long-lived daemon, so a
+- ♻️ **Durable & re-attachable** — runs are owned by a long-lived daemon, so a
   dropped connection never orphans work; an identical re-issue re-attaches or
   reuses the cached verdict instead of recomputing.
-- **Persona profiles** — every persona is also a spawnable `council-*` Hermes
+- 🧩 **Persona profiles** — every persona is also a spawnable `council-*` Hermes
   profile + agent definition for Kanban / task orchestration.
 
-## Architecture
+## 🏛️ Architecture
 
 ```text
 Hermes Agent
@@ -152,7 +152,7 @@ The REST API (`/v1/council/{tool}`) and the MCP transports share this exact
 path — see [`examples/api_usage.md`](examples/api_usage.md) and
 [`openapi.yaml`](openapi.yaml).
 
-## Quickstart
+## ⚡ Quickstart
 
 This build ships as a self-contained project, not a pip package — `./src` holds
 the updatable runtime, `./workspace` holds durable user state that survives
@@ -226,21 +226,21 @@ The packaged skills (including `using-council`, which teaches an agent how
 to drive every tool/mode/panel) live under `src/defaults/skills/council/`. Sync
 them into your Hermes skills directory through your normal skill-install step.
 
-## Tools
+## 🧰 Tools
 
 Tool names are short; under the `council` server they surface in Hermes as
 `mcp_council_query` etc. (legacy `council_*` aliases also work).
 
 | Tool | Purpose | Best use |
 |------|---------|----------|
-| `query` | General adversarial deliberation | Complex questions with no obvious answer |
-| `gate` | Fast safety decision | `allow` / `conditional` / `deny` before an action |
-| `preflight` | Gate with explicit checks | Deploy, migration, irreversible command |
-| `review_plan` | Plan review | Implementation plan before coding |
-| `review_diff` | Diff review | Code changes before commit or PR |
-| `review_claim` | Claim review | Fact-check / stress-test a statement |
-| `decision` | Option comparison | Pick one path from several |
-| `evaluate` | Content quality critique | Specs, research, generated answers |
+| 🧠 `query` | General adversarial deliberation | Complex questions with no obvious answer |
+| 🚦 `gate` | Fast safety decision | `allow` / `conditional` / `deny` before an action |
+| 🛫 `preflight` | Gate with explicit checks | Deploy, migration, irreversible command |
+| 📋 `review_plan` | Plan review | Implementation plan before coding |
+| 🔬 `review_diff` | Diff review | Code changes before commit or PR |
+| ✅ `review_claim` | Claim review | Fact-check / stress-test a statement |
+| ⚖️ `decision` | Option comparison | Pick one path from several |
+| 📐 `evaluate` | Content quality critique | Specs, research, generated answers |
 
 `query` and `gate` also accept `verdict_only=true` → a compact
 `{verdict, confidence, required_checks, safe_alternative, ...}` (no raw
@@ -266,7 +266,7 @@ Pass `panel=` for a curated lens set, or `preset=` for a friendly alias:
 Panels keep runs **bounded** — `standard` council never accidentally invokes all
 24 personas. For a hard decision, add `peer_review=true`.
 
-## Output Contract
+## 📤 Output Contract
 
 Every deliberator returns a single JSON object:
 
@@ -302,7 +302,7 @@ is capped when no sources are attached, mean critic confidence is low, critics
 disagree sharply, or any pass returned unparseable output. A polished but
 unsupported answer cannot earn a high score.
 
-## Tool-using verification (two/three-pass)
+## 🔎 Tool-using verification (two/three-pass)
 
 Council personas are **text reasoners** — they can argue, but they cannot open a
 file, run a command, or fetch a URL to *check* a claim. So a persona can only say
@@ -331,27 +331,133 @@ capability** across every provider and every entry point (MCP tool call,
 autopilot auto-review), gated by cost: it is skipped in `fast` mode and can be
 disabled with `COUNCIL_VERIFIER=0`.
 
-## Personas
+## 🎭 The Personas
 
-**Core (5):** Advocate · Skeptic · Oracle · Contrarian · Arbiter.
+**24 critics, each holding exactly one lens.** The same model wears every persona
+through an isolated, stateless call, so diversity comes from *role + lens + the
+deliberation contract*, not from juggling providers. Every critic is told **not
+to balance** (balancing is the Arbiter's job), so nobody softens their finding to
+sound reasonable. A curated **panel** decides which lenses fire for a given
+question; the `standard` council never wakes all 24 at once.
 
-**Anti-sycophancy lenses (18):** Evidence Auditor · Assumption Hunter ·
-Pre-mortem Analyst · Devil's Advocate · Simplicity Champion · Budget Hawk ·
-Chief of Staff · Security Auditor · Compliance Officer · Scalability Architect ·
-Maintainability Advocate · DX Critic · User Advocate · Design Critic · Business
-Strategist · Innovation Explorer · Methodologist · Harsh Referee.
+### ⭐ The Core Five
 
-**Auditor (1):** Sycophancy Auditor — scores agreement bias and can force a
-Devil's-Advocate re-deliberation before synthesis.
+The original council. Present in the default `truth`/`deep` panels.
 
-Each persona holds exactly one lens and is told *not* to balance — balancing is
-the Arbiter's job. Add or override personas in
-`workspace/personas/persona-roster.yaml`; add panels in
-`workspace/panels/panels.yaml`. Workspace overrides never touch `./src`.
+| | Persona | The one job it holds |
+|:--:|---|---|
+| 📣 | **Advocate** | Steelman the proposal, argue its strongest *useful* case and name the assumptions it rests on. Never strawmans the opposition. |
+| 🔍 | **Skeptic** | Hunt falsifiers, hidden assumptions, weak or missing evidence, and user-agreement risk. Assumes the confident answer hides a gap until proven otherwise. |
+| 🔮 | **Oracle** | Ground everything in evidence quality, base rates, and uncertainty. Names what is known, what is unknown, and the single check that most reduces doubt. |
+| ♟️ | **Contrarian** | Argue the neglected, unpopular, non-obvious path the group is most likely to dismiss. |
+| ⚖️ | **Arbiter** | Synthesize the critics into one verdict *without* treating user preference as truth. Separates what the user wants from what the evidence supports. |
 
-## Configuration
+### 🛡️ The 18 specialist lenses
 
-Set in the MCP server `env` block (or the environment):
+The anti-sycophancy roster. Each is a domain expert with a single sharp question.
+
+<details>
+<summary><b>🔬 Truth &amp; assumptions</b> — 4 lenses that attack the reasoning itself</summary>
+
+<br/>
+
+| | Lens | What it catches |
+|:--:|---|---|
+| 📑 | **Evidence Auditor** | Factual support, citations, base rates, source quality. Distrusts any assertion not backed by a verifiable artifact, and says so. |
+| 🕵️ | **Assumption Hunter** | The hidden, load-bearing assumptions. States exactly what must be true for the claim to hold. |
+| ⏳ | **Pre-mortem Analyst** | Assumes the plan already failed six months out and explains why, mechanism by mechanism, ranked by likelihood × blast radius. |
+| 😈 | **Devil's Advocate** | Argues the strongest contrary case from a hostile-but-informed position, even when the conclusion sounds reasonable. Disagrees productively. |
+
+</details>
+
+<details>
+<summary><b>🏗️ Engineering &amp; architecture</b> — 5 lenses that pressure-test the build</summary>
+
+<br/>
+
+| | Lens | What it catches |
+|:--:|---|---|
+| 🔐 | **Security Auditor** | Security, privacy, abuse, auth, secret-handling, data exposure. Applies STRIDE/MITRE thinking and assumes an adversary is reading. |
+| ✂️ | **Simplicity Champion** | Overengineering, unnecessary complexity, premature abstraction, YAGNI violations. Proposes the simplest viable alternative. |
+| 📈 | **Scalability Architect** | Whether the approach survives 10× growth in users, data, traffic, or team, and names the first bottleneck to break. |
+| 🔧 | **Maintainability Advocate** | Whether a future engineer can understand, test, debug, and safely modify this. Flags knowledge silos and irreversible coupling. |
+| 🧰 | **DX Critic** | Developer ergonomics, error messages, debugging surface, observability, ease of local reproduction. |
+
+</details>
+
+<details>
+<summary><b>💰 Cost, delivery &amp; compliance</b> — 3 lenses that keep it shippable and legal</summary>
+
+<br/>
+
+| | Lens | What it catches |
+|:--:|---|---|
+| 🦅 | **Budget Hawk** | Cost, time, operational burden, opportunity cost. Quantifies where possible; flags scope inflation and hidden recurring costs. |
+| 🗂️ | **Chief of Staff** | Converts debate into actionable decision logic and sequencing. Names the next reversible step and strips the theatrics. |
+| 📜 | **Compliance Officer** | Regulatory, contractual, audit, license, and process constraints. Flags anything that violates declared policy or creates legal exposure. |
+
+</details>
+
+<details>
+<summary><b>🎨 Product, users &amp; research</b> — 6 lenses that check it helps a real human</summary>
+
+<br/>
+
+| | Lens | What it catches |
+|:--:|---|---|
+| 🙋 | **User Advocate** | Whether the proposal helps the user's *real* goal, not just the literal request. Surfaces unstated needs. |
+| 🖼️ | **Design Critic** | Usability, UX coherence, visual hierarchy, accessibility, communication quality. |
+| 📊 | **Business Strategist** | Strategy alignment, value capture, revenue impact, positioning, competitive surface. |
+| 💡 | **Innovation Explorer** | Non-obvious alternatives, relevant recent art the author may not know, emerging approaches that reframe the problem. |
+| 🧪 | **Methodologist** | Research and evaluation methodology, experimental design, statistical reasoning, reproducibility. |
+| 📝 | **Harsh Referee** | The hostile peer reviewer who is not paid to be nice. Rejects unless the work is actually new, correct, and significant. |
+
+</details>
+
+### 🪞 The meta-lens: Sycophancy Auditor
+
+One persona does not judge the *proposal*, it judges the **panel**. The Sycophancy
+Auditor inspects the other critics for agreement bias: tone-matching, an absent
+counterargument, a missing falsifier, confidence inflation. When the council is
+just telling the user what they want to hear, it **forces a Devil's-Advocate
+re-deliberation** and demands the confidence be lowered before synthesis. It is
+the reason a friendly panel cannot quietly rubber-stamp a bad idea.
+
+### 🧩 Which lenses each panel fires
+
+A panel is a bounded bundle of lenses plus the Arbiter. Pass `panel=` (or the
+friendly `preset=` alias). Every panel below also runs the **Arbiter**; a ✅ in
+*2nd pass* means a second Arbiter synthesis re-checks the panel for agreement bias.
+
+| Panel (`preset`) | Lenses it convenes | 2nd pass |
+|---|---|:--:|
+| 🎯 `truth` (`balanced`) | Skeptic · Oracle · Advocate | — |
+| ⚡ `fast` | Skeptic | — |
+| 🌊 `deep` | Skeptic · Oracle · Advocate · Contrarian | ✅ |
+| 🥊 `anti_sycophancy` (`adversarial`) | Skeptic · Devil's Advocate · Assumption Hunter · Evidence Auditor · Pre-mortem Analyst · Sycophancy Auditor | ✅ |
+| 🏛️ `architecture` (`arch`) | Security Auditor · Simplicity Champion · Scalability Architect · Maintainability Advocate · DX Critic | — |
+| 🚢 `ship_gate` (`security`) | Security Auditor · Compliance Officer · Pre-mortem Analyst · Oracle · Sycophancy Auditor | ✅ |
+| 📦 `product_strategy` (`product`) | Business Strategist · User Advocate · Design Critic · Innovation Explorer · Budget Hawk | — |
+| 🔬 `research_review` (`research`) | Methodologist · Harsh Referee · Evidence Auditor · Assumption Hunter · Oracle | ✅ |
+
+> 🔒 `ship_gate_audited` is the ninth panel: `ship_gate` plus the **Evidence
+> Auditor**, auto-selected for the strictest gate-class calls
+> (`COUNCIL_GATE_PANEL=ship_gate_audited`).
+
+> 🛠️ **Make them yours.** Add or override any persona in
+> `workspace/personas/persona-roster.yaml` and any panel in
+> `workspace/panels/panels.yaml`. Workspace overrides never touch `./src`, so an
+> update never clobbers your roster.
+
+## ⚙️ Configuration
+
+Set in the MCP server `env` block (or the environment). Sensible defaults ship
+out of the box, so this whole table is optional.
+
+<details>
+<summary><b>📋 Full environment-variable reference</b> (click to expand)</summary>
+
+<br/>
 
 | Variable | Description | Default |
 |---|---|---|
@@ -379,6 +485,8 @@ Set in the MCP server `env` block (or the environment):
 | `COUNCIL_LEGACY_TOOL_NAMES` | Expose `council_*` tool aliases | `1` |
 | `COUNCIL_HTTP_HOST` / `COUNCIL_HTTP_PORT` | Bind for `--http`/`--sse`/`--api` | `127.0.0.1` / `8848` |
 | `COUNCIL_API_TOKEN` | Bearer token for the REST API | unset (open on loopback) |
+
+</details>
 
 ### Per-persona model lanes
 
@@ -410,7 +518,7 @@ The daemon is what makes this build safe for many agents to share:
 
 Inspect live runs anytime: `council-server --daemon-status`.
 
-## RL / Evaluator, Evidence, and Transports
+## 🧠 RL / Evaluator, Evidence, and Transports
 
 **RL / DPO signals.** Use the Council as a reward + preference source:
 
@@ -465,7 +573,7 @@ with weaker models, subtler adversarial traps, and when a consumer needs a
 structured verdict rather than an essay. (We report parity honestly rather than
 manufacture a gap — that is the council's whole point.)
 
-## Honest Limitations
+## 🧭 Honest Limitations
 
 - `verified`/parsed does not mean *true* — the Arbiter still weighs evidence, and
   the falsifier + fastest-check fields exist because the council can be wrong.
@@ -484,7 +592,7 @@ manufacture a gap — that is the council's whole point.)
 - Live-provider CI smoke gated on a secret.
 - Published benchmark results across providers and model tiers.
 
-## Project Layout
+## 🗂️ Project Layout
 
 ```mermaid
 graph TD
@@ -546,7 +654,7 @@ council/
   README.md  HANDLER.md  INIT.md
 ```
 
-## Verification
+## 🧪 Verification
 
 ```bash
 # offline, deterministic — no network, no provider key
@@ -559,7 +667,7 @@ src/bin/council-server --call-tool gate \
   --args-json '{"action":"deploy","risk_level":"low"}'
 ```
 
-## Documentation & Examples
+## 📚 Documentation & Examples
 
 - [`examples/integrations.md`](examples/integrations.md) — register the MCP in
   Claude Desktop/Code, GitHub Copilot, VS Code, Cursor, Gemini CLI, Codex CLI,
@@ -576,7 +684,7 @@ src/bin/council-server --call-tool gate \
 Regenerate the matrix anytime:
 `python -m council.benchmarks.feature_matrix --live --markdown`.
 
-## Credits
+## 🙏 Credits
 
 Built on the adversarial-council concept from
 [NousResearch/hermes-agent #848](https://github.com/NousResearch/hermes-agent/pull/848)
@@ -584,6 +692,6 @@ and the original [Ridwannurudeen/hermes-council](https://github.com/Ridwannurude
 This fork adds the durability daemon, expanded roster/panels, peer review,
 accuracy ceiling, multi-lane providers, and persona profiles.
 
-## License
+## 📄 License
 
 MIT.
