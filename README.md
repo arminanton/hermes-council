@@ -61,6 +61,11 @@ expensive, you convene the Council.
 
 ## ✨ Headline Features
 
+<details>
+<summary><b>What Council does — click to expand</b></summary>
+
+<br/>
+
 <div align="center">
 
 | | Feature | What it does |
@@ -76,12 +81,16 @@ expensive, you convene the Council.
 
 </div>
 
+</details>
+
 ---
 
 ## 🚀 What Makes This Version Different
 
-A next-generation rebuild of the original 5-persona council. Same MCP contract,
-a far bigger engine underneath.
+<details>
+<summary><b>Feature-by-feature comparison vs. the original 5-persona council</b></summary>
+
+<br/>
 
 <div align="center">
 
@@ -108,9 +117,7 @@ a far bigger engine underneath.
 
 </div>
 
-> ✅ It keeps everything the original shipped at the MCP surface — the same 8
-> tools, `fast`/`standard`/`deep` modes, structured verdicts, custom personas,
-> audit logs, packaged skills, stdio transport — and extends it.
+</details>
 
 ---
 
@@ -778,16 +785,14 @@ CI smoke gated on a secret · published benchmark results across providers and t
 
 ## 🙏 Credits
 
-Council is a **next-generation rebuild** of the original
-[hermes-council](https://github.com/Ridwannurudeen/hermes-council) — same MCP
-contract, new engine. This fork adds the durability daemon, the expanded
-24-persona roster and bounded panels, anonymous peer review, the engine-enforced
-accuracy ceiling, sycophancy auditing, tool-using verification, multi-lane
-providers, the REST API, RL/DPO signals, and the spawnable `council-*` profiles.
-
 Built on the adversarial-council concept from
 [NousResearch/hermes-agent #848](https://github.com/NousResearch/hermes-agent/pull/848)
 and the original [Ridwannurudeen/hermes-council](https://github.com/Ridwannurudeen/hermes-council).
+
+This build adds the durability daemon, the expanded 24-persona roster and bounded
+panels, anonymous peer review, the engine-enforced accuracy ceiling, sycophancy
+auditing, tool-using verification, multi-lane providers, the REST API, RL/DPO
+signals, and the spawnable `council-*` profiles.
 
 ## 📄 License
 

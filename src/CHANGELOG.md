@@ -61,10 +61,10 @@ slower or more expensive. Backward compatible: defaults are unchanged.
 
 ## 🎉 1.0.0 — First public release
 
-First public, installable release of this next-generation rebuild. It is a
-substantially rewritten and extended derivative of the original
-[hermes-council](https://github.com/Ridwannurudeen/hermes-council) (v0.1.1):
-same MCP contract, new engine.
+First public, installable release. Built on the adversarial-council concept from
+[NousResearch/hermes-agent #848](https://github.com/NousResearch/hermes-agent/pull/848)
+and the original [Ridwannurudeen/hermes-council](https://github.com/Ridwannurudeen/hermes-council)
+(v0.1.1) — a substantially rewritten and extended engine.
 
 ### Packaging
 - Self-contained project layout (`./src` updatable runtime + `./workspace`
