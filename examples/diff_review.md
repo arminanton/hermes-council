@@ -1,9 +1,9 @@
-# Example: review a diff before commit/PR
+# 🔬 Example: review a diff before commit/PR
 
 Use `council_review_diff` (`mcp_council_review_diff`) to catch bugs, security
 regressions, and weak assumptions before code lands.
 
-## Call
+## 📞 Call
 
 ```jsonc
 mcp_council_review_diff {
@@ -15,7 +15,7 @@ mcp_council_review_diff {
 }
 ```
 
-## What to look for in the response
+## 👀 What to look for in the response
 
 - `deliberations[].claim` — each lens's verdict (the Security Auditor should
   flag the disabled check; the Skeptic should flag the "temporary" TODO).
@@ -24,7 +24,7 @@ mcp_council_review_diff {
   evidence, or critics disagreed); treat a high-confidence pass without this as
   stronger.
 
-## Low-latency variant
+## ⚡ Low-latency variant
 
 For a fast gate in CI (no full panel), use `verdict_only`:
 

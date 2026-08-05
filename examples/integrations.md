@@ -1,10 +1,10 @@
-# Registering Council as an MCP server
+# 🔌 Registering Council as an MCP server
 
 Council is a standard **stdio MCP server** (and optionally **HTTP/SSE**),
 so any MCP-capable client can use it. Everything below registers the same
 server; only the config format differs per client.
 
-## The command
+## 🧩 The command
 
 ```text
 command:  /ABS/PATH/council/src/bin/council-server
@@ -22,12 +22,13 @@ Tools then appear (depending on the client's prefixing) as `query`, `gate`,
 `COUNCIL_LEGACY_TOOL_NAMES=0` to hide the deprecated `council_*` aliases.
 
 > Replace `/ABS/PATH` with your checkout. The server's shebang already points at
-> the Hermes venv Python; if you relocate it, run it via
-> `/path/to/python -m council.server` with `PYTHONPATH=$COUNCIL_SRC/libs`.
+> Council's **own** venv (self-contained, never borrows the host's); if you
+> relocate it, run it via `/path/to/python -m council.server` with
+> `PYTHONPATH=$COUNCIL_SRC/libs`.
 
 ---
 
-## Hermes Agent (native)
+## 🟣 Hermes Agent (native)
 
 `~/.hermes/config.yaml`:
 
@@ -44,7 +45,7 @@ mcp_servers:
 
 Then `/reload-mcp` (or restart). Or use the CLI: `hermes mcp add`.
 
-## Claude Desktop
+## 🖥️ Claude Desktop
 
 `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) ·
 `%APPDATA%\Claude\claude_desktop_config.json` (Windows):
@@ -66,7 +67,7 @@ Then `/reload-mcp` (or restart). Or use the CLI: `hermes mcp add`.
 }
 ```
 
-## Claude Code (CLI)
+## 🤖 Claude Code (CLI)
 
 ```bash
 claude mcp add council \
@@ -78,7 +79,7 @@ claude mcp add council \
 
 Or commit a project `.mcp.json` with the same `mcpServers` block as Claude Desktop.
 
-## GitHub Copilot (VS Code agent mode) & VS Code native MCP
+## 🐙 GitHub Copilot (VS Code agent mode) & VS Code native MCP
 
 VS Code uses a `servers` key (not `mcpServers`). Workspace `.vscode/mcp.json` or
 your user `mcp.json`:
@@ -110,13 +111,13 @@ tools picker. For the HTTP transport instead of stdio:
 
 (run `council-server --http` first).
 
-## GitHub Copilot CLI
+## 🐙 GitHub Copilot CLI
 
 Add via the CLI's MCP configuration (the `/mcp` command or its
 `mcp-config.json`), using the same command + env as above. The Copilot CLI
 prefixes tools by server name, so they surface as `council.query`, `council.gate`, …
 
-## Gemini CLI
+## ♊ Gemini CLI
 
 `~/.gemini/settings.json`:
 
@@ -138,7 +139,7 @@ prefixes tools by server name, so they surface as `council.query`, `council.gate
 
 Verify with `/mcp list` inside the Gemini CLI.
 
-## Codex CLI (OpenAI)
+## 🧠 Codex CLI (OpenAI)
 
 `~/.codex/config.toml`:
 
@@ -151,7 +152,7 @@ env = { COUNCIL_SRC = "/ABS/PATH/council/src", COUNCIL_WORKSPACE = "/ABS/PATH/co
 
 Then `codex` picks it up on next launch (`/mcp` to confirm).
 
-## Antigravity (agy)
+## 🪐 Antigravity (agy)
 
 Antigravity is a VS Code-family editor and reads the Codeium/VS Code-style MCP
 config. Add through **Settings → MCP** (import JSON) or its `mcp_config.json`:
@@ -173,7 +174,7 @@ config. Add through **Settings → MCP** (import JSON) or its `mcp_config.json`:
 }
 ```
 
-## Cursor
+## ➤ Cursor
 
 `~/.cursor/mcp.json` (global) or `.cursor/mcp.json` (project):
 
@@ -196,7 +197,7 @@ config. Add through **Settings → MCP** (import JSON) or its `mcp_config.json`:
 
 Cursor → Settings → MCP → enable **council**.
 
-## Zed
+## ⚡ Zed
 
 `settings.json` → `context_servers`:
 
@@ -218,7 +219,7 @@ Cursor → Settings → MCP → enable **council**.
 }
 ```
 
-## IntelliJ IDEA / JetBrains AI Assistant
+## 🧭 IntelliJ IDEA / JetBrains AI Assistant
 
 Settings → **Tools → AI Assistant → Model Context Protocol (MCP)** → **Add**.
 Choose **As JSON** and paste:
@@ -240,7 +241,7 @@ Enable Council in the AI Assistant tools list. (JetBrains 2025.1+; the MCP panel
 also accepts an SSE/HTTP URL — `http://127.0.0.1:8848/sse` after
 `council-server --sse`.)
 
-## Remote / networked clients (HTTP or SSE)
+## 🌐 Remote / networked clients (HTTP or SSE)
 
 Run a transport server once:
 
@@ -258,7 +259,7 @@ API instead — see `examples/api_usage.md` and `openapi.yaml`.
 
 ---
 
-### Verify any client
+### ✅ Verify any client
 
 After registering, ask the agent to run a gate:
 

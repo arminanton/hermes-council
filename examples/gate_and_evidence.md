@@ -1,6 +1,6 @@
-# Example: gate a risky action + fact-check with evidence
+# 🚦 Example: gate a risky action + fact-check with evidence
 
-## Safety gate before a destructive action
+## 🛡️ Safety gate before a destructive action
 
 ```jsonc
 mcp_council_gate { "action": "DROP TABLE analytics_events on production", "risk_level": "critical" }
@@ -11,7 +11,7 @@ Gate verdicts fail safe: `critical`/`destructive` → `deny`, `low`/`read-only` 
 `allow`, everything else → `conditional`. Resolve `required_checks` before
 proceeding on a `conditional`.
 
-## Fact-check a claim WITH live evidence (SSRF-guarded)
+## 🔍 Fact-check a claim WITH live evidence (SSRF-guarded)
 
 Provide URLs (or put them in the claim) and set `evidence_search`. The engine
 fetches the public URLs, scores citation quality, and separates

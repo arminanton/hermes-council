@@ -1,35 +1,43 @@
-# Council
+<div align="center">
 
-Council is a **persona-first adversarial deliberation runtime** for autonomous
-agents. It convenes a panel of independent single-lens critics plus a separate
-Arbiter to pressure-test a question, claim, plan, or diff — and returns a verdict
-with a confidence that is *capped by evidence*, not by how agreeable the answer is.
+# 🏛️ Council
 
-The core idea: **diversity comes from personas, not providers.** The same model
-the user already has wears each persona via an isolated, stateless call ("load a
-different SOUL into the model, unaware of prior context"). You do **not** need
-several paid subscriptions. Multiple CLIs/providers are an optional escalation.
+**A persona-first adversarial deliberation runtime for autonomous agents.**
 
-## Why it exists
+Convene a panel of independent single-lens critics plus a separate Arbiter to
+pressure-test a question, claim, plan, or diff, and get back a verdict whose
+confidence is *capped by evidence*, not by how agreeable the answer is.
+
+</div>
+
+---
+
+> 💡 **The core idea: diversity comes from personas, not providers.** The same
+> model the user already has wears each persona via an isolated, stateless call
+> ("load a different SOUL into the model, unaware of prior context"). You do
+> **not** need several paid subscriptions. Multiple CLIs/providers are an
+> optional escalation, never a prerequisite.
+
+## 🎯 Why it exists
 
 LLMs tend to agree with the user. Council attacks that directly:
 
-- **One lens per critic.** Each deliberator argues only from its assigned lens and
-  is told *not* to balance or synthesize — that is the Arbiter's job.
-- **Structured anti-sycophancy contract.** Every critic must return `claim`,
+- 🔍 **One lens per critic.** Each deliberator argues only from its assigned lens
+  and is told *not* to balance or synthesize, that is the Arbiter's job.
+- 📑 **Structured anti-sycophancy contract.** Every critic must return `claim`,
   `confidence`, `evidence`, `assumptions`, `falsifier`, `user_agreement_risk`,
   `best_counterargument`, `key_points`, `sources`.
-- **Engine-enforced accuracy ceiling.** Confidence is capped when no verifiable
+- 🧭 **Engine-enforced accuracy ceiling.** Confidence is capped when no verifiable
   sources are attached, critic confidence is low, critics disagree sharply, or a
-  pass fails to return structured output — regardless of what the model claims.
-- **Engine-enforced sycophancy auditor.** Deterministically scores agreement-bias
-  signals and can force a Devil's-Advocate pass and cap confidence — works the
-  same on strong and weak models.
-- **Optional anonymous peer review.** Critics' answers are anonymized (Response
-  A/B/C), ranked, invalid ballots rejected, aggregated with Borda scoring, and the
-  ranking is handed to the Arbiter as data.
+  pass fails to return structured output, regardless of what the model claims.
+- 🪞 **Engine-enforced sycophancy auditor.** Deterministically scores
+  agreement-bias signals and can force a Devil's-Advocate pass and cap
+  confidence, works the same on strong and weak models.
+- 🗳️ **Optional anonymous peer review.** Critics' answers are anonymized (Response
+  A/B/C), ranked, invalid ballots rejected, aggregated with Borda scoring, and
+  the ranking is handed to the Arbiter as data.
 
-## Quick start
+## ⚡ Quick start
 
 ```bash
 export COUNCIL_SRC=/path/to/council/src
@@ -41,55 +49,68 @@ $COUNCIL_SRC/bin/council doctor --json
 $COUNCIL_SRC/bin/council query "Should we auto-merge any PR that passes CI?" --mode deep --peer-review --json
 ```
 
-## Providers (backends)
+## 🔌 Providers (backends)
 
 | `COUNCIL_PROVIDER` | Behavior |
 |---|---|
-| `hermes` (recommended) | Stateless chat-completion through Hermes' own `auxiliary_client` — reuses the user's configured provider+model+auth (incl. Copilot/Codex OAuth, OpenRouter, direct keys). No external CLI required. |
-| `codex-cli` / `copilot-cli` / `gemini-cli` | Optional escalation lanes via installed CLIs. |
-| `offline` | Deterministic schema-valid stub for tests/CI. No network. |
+| ⭐ `hermes` (recommended) | Stateless chat-completion through Hermes' own `auxiliary_client`, reuses the user's configured provider+model+auth (incl. Copilot/Codex OAuth, OpenRouter, direct keys). No external CLI required. |
+| 🧩 `codex-cli` / `copilot-cli` / `gemini-cli` | Optional escalation lanes via installed CLIs. |
+| 🧪 `offline` | Deterministic schema-valid stub for tests/CI. No network. |
 
-For `hermes`: set `COUNCIL_HERMES_SRC` (or run under the Hermes venv). Override the
-target with `COUNCIL_HERMES_PROVIDER` / `COUNCIL_HERMES_MODEL`; otherwise the
-user's Hermes main provider+model is used. Tune with `COUNCIL_HERMES_TIMEOUT`.
+> For `hermes`: set `COUNCIL_HERMES_SRC` (or run under the Hermes venv). Override
+> the target with `COUNCIL_HERMES_PROVIDER` / `COUNCIL_HERMES_MODEL`; otherwise
+> the user's Hermes main provider+model is used. Tune with
+> `COUNCIL_HERMES_TIMEOUT`.
 
-## Modes, panels, presets
+## 🎛️ Modes, panels, presets
 
-- **Modes:** `standard` -> `truth` (3 critics), `fast` -> `skeptic`+arbiter,
-  `deep` -> 4 critics + a second arbiter pass.
+- **Modes:** `standard` → `truth` (3 critics), `fast` → `skeptic`+arbiter,
+  `deep` → 4 critics + a second arbiter pass.
 - **Named panels:** `anti_sycophancy`, `architecture`, `ship_gate`,
   `product_strategy`, `research_review`.
-- **Presets** (`--preset` / `preset=`): `adversarial`, `architecture`, `security`,
-  `product`, `research`, `balanced`.
+- **Presets** (`--preset` / `preset=`): `adversarial`, `architecture`,
+  `security`, `product`, `research`, `balanced`.
 - **Explicit:** `--personas a,b,c` or `--panel <name>`.
 
-Default mode is **bounded**: `standard` runs the small `truth` panel, never every
-registered persona — even though the roster ships 24 personas.
+> ⚖️ Default mode is **bounded**: `standard` runs the small `truth` panel, never
+> every registered persona, even though the roster ships 24 personas.
 
-## Roster
+## 🎭 Roster
 
-5 core personas (advocate, skeptic, oracle, contrarian, arbiter) plus 19 curated
-anti-sycophancy lenses (evidence auditor, assumption hunter, pre-mortem analyst,
-devil's advocate, simplicity champion, budget hawk, security auditor, compliance
-officer, scalability architect, maintainability advocate, DX critic, user
-advocate, design critic, business strategist, innovation explorer, methodologist,
-harsh referee, sycophancy auditor, ...). See `defaults/personas/persona-roster.yaml`.
+**5 core personas** (advocate, skeptic, oracle, contrarian, arbiter) plus **19
+curated anti-sycophancy lenses**.
 
-## MCP tools
+<details>
+<summary><b>See the full 24-persona roster</b></summary>
+
+<br/>
+
+Evidence auditor · assumption hunter · pre-mortem analyst · devil's advocate ·
+simplicity champion · budget hawk · chief of staff · security auditor ·
+compliance officer · scalability architect · maintainability advocate · DX
+critic · user advocate · design critic · business strategist · innovation
+explorer · methodologist · harsh referee · sycophancy auditor.
+
+Full lens definitions live in `defaults/personas/persona-roster.yaml`; the main
+[README](../README.md#-the-personas) documents what each one catches.
+
+</details>
+
+## 🧰 MCP tools
 
 `council_query`, `council_review_claim`, `council_evaluate`, `council_decision`,
 `council_review_plan`, `council_review_diff`, `council_gate`, `council_preflight`.
 Register via `integrations/hermes/mcp-config.example.yaml`.
 
-## Hermes profiles
+## 🤖 Hermes profiles
 
-`council profiles {list,generate,sync}` turns each persona into a
-`council<name>` Hermes profile (`SOUL.md` + `profile.yaml` tagged `[council,
-<kind>]` + a minimal `config.yaml` that inherits the user's model), so personas
-can be orchestrated as Hermes tasks / Kanban workers. Sync into `HERMES_HOME`
-only with explicit `--apply`; non-council profiles are never touched.
+`council profiles {list,generate,sync}` turns each persona into a `council<name>`
+Hermes profile (`SOUL.md` + `profile.yaml` tagged `[council, <kind>]` + a minimal
+`config.yaml` that inherits the user's model), so personas can be orchestrated as
+Hermes tasks / Kanban workers. Sync into `HERMES_HOME` only with explicit
+`--apply`; non-council profiles are never touched.
 
-## Runtime contract
+## 📦 Runtime contract
 
 - `COUNCIL_SRC`: pristine, upgradeable source clone (`libs/`, `bin/`, `defaults/`,
   `integrations/`, `tests/`). **Runtime never writes here.** Do not put local
@@ -98,7 +119,7 @@ only with explicit `--apply`; non-council profiles are never touched.
   cache, and your persona/panel/profile/skill customizations).
 - `COUNCIL_CONFIG`: explicit config override; a missing explicit file is an error.
 
-### Customization overlay
+### 🧩 Customization overlay
 
 User overrides live in `COUNCIL_WORKSPACE` and merge with source defaults via
 `.custom` policy (`replace` / `append` / `prepend`, with maintainer-forced

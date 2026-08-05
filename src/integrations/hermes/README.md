@@ -1,4 +1,4 @@
-# Hermes integration metadata
+# 🟣 Hermes integration metadata
 
 Hermes does not auto-scan `COUNCIL_WORKSPACE`. Integration is explicit:
 

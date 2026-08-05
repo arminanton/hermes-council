@@ -1,6 +1,8 @@
-# Changelog
+# 📜 Changelog
 
-## 1.1.1 — Harness-agnostic decoupling + tool-using verification
+All notable changes to Council. Newest first.
+
+## 🚀 1.1.1 — Harness-agnostic decoupling + tool-using verification
 
 Council is decoupled from any single host. It runs on its **own venv** (bundles
 its own `mcp`, `openai`, and a vendored `pysqlite3` for FTS5/trigram), so it works
@@ -30,7 +32,7 @@ under Hermes, the Copilot CLI, Codex, or any orchestrator.
   config path `~/.hermes-council/config.yaml` → `~/.council/config.yaml`.
 - Docs and skills de-branded to the harness-neutral name **Council**.
 
-## 1.1.0 — Opt-in anti-sycophancy rigor for gate-class tools
+## 🎚️ 1.1.0 — Opt-in anti-sycophancy rigor for gate-class tools
 
 Adds env-controlled rigor knobs to the `gate` and `preflight` tools so an
 operator (or an autopilot's terminal gate) can dial up anti-sycophancy strength
@@ -57,7 +59,7 @@ slower or more expensive. Backward compatible: defaults are unchanged.
 - `verdict_only=true` still forces the compact low-latency path and overrides
   the rigor opt-in.
 
-## 1.0.0 — First public release
+## 🎉 1.0.0 — First public release
 
 First public, installable release of this next-generation rebuild. It is a
 substantially rewritten and extended derivative of the original
@@ -84,7 +86,7 @@ same MCP contract, new engine.
 - RL/DPO signals (`CouncilEvaluator`), council-vs-single benchmark harness.
 - 24 spawnable `council-*` profiles + agent defs for Kanban orchestration.
 
-## 0.3.0 — Real persona deliberation
+## 🧠 0.3.0 — Real persona deliberation
 
 The deliberation engine previously called the model and then discarded its
 reasoning, emitting identical hardcoded schema fields ("hollow council"). 0.3.0
@@ -124,7 +126,7 @@ makes the council actually deliberate.
 - Obsolete `DummyProc` test (streaming subprocess interface) — suite was red.
 - Source tree cleaned (removed `.bak` cruft; ignore future backups).
 
-## 0.2.0 — INIT-governed bootstrap
+## 🌱 0.2.0 — INIT-governed bootstrap
 - Pristine `COUNCIL_SRC` / durable `COUNCIL_WORKSPACE` split, config bootstrap,
   `.custom` overlay resolver, bounded panel selection, MCP/CLI surfaces, CLI
   provider lanes (codex/copilot/gemini), audit logging.

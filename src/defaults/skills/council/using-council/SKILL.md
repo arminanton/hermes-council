@@ -8,7 +8,7 @@ metadata:
     related_skills: [council-gate, council-review, council-verify, multi-perspective-analysis]
 ---
 
-# Using Council
+# 🏛️ Using Council
 
 The Council is an adversarial deliberation layer: it forces multiple
 independent critic personas to argue, then a separate Arbiter synthesizes a
@@ -26,7 +26,7 @@ re-decide on the findings. So a `query`/`review_*` verdict is grounded in an
 actual check where one was possible, not just cross-model opinion. The findings
 come back under `result["verification"]`. (Disable with `COUNCIL_VERIFIER=0`.)
 
-## When to Use
+## 🎯 When to Use
 
 - **Before a risky/irreversible action** (deploy, migration, delete, credential
   edit, public message) → `council_gate` / `council_preflight`.
@@ -41,7 +41,7 @@ Do NOT use it for routine questions, code you can just write, or anything where
 the latency/token cost outweighs the value. Council calls take real time
 (seconds to minutes) because each persona is a full model call.
 
-## Prerequisites
+## 🔧 Prerequisites
 
 - The `council` MCP server must be configured in `~/.hermes/config.yaml`
   (`mcp_servers.council`). Tools then appear with the server prefix, e.g.
@@ -52,7 +52,7 @@ the latency/token cost outweighs the value. Council calls take real time
 - Optional: install the persona profiles for Kanban orchestration
   (`council install`). Not required for the MCP tools.
 
-## Quick Reference
+## ⚡ Quick Reference
 
 | Tool | Use it for | Key args |
 |------|-----------|----------|
@@ -87,7 +87,7 @@ the latency/token cost outweighs the value. Council calls take real time
 `balanced`→truth, `security`→ship_gate, `arch`→architecture,
 `product`→product_strategy, `research`→research_review, `adversarial`→anti_sycophancy.
 
-## Procedure
+## 📋 Procedure
 
 1. **Pick the narrowest tool.** A gate before an action; a plan/diff reviewer
    before code; `council_query` only for open questions.
@@ -110,7 +110,7 @@ the latency/token cost outweighs the value. Council calls take real time
 7. **On a `conditional`/`deny` gate**, resolve `required_checks` (or take the
    `safe_alternative`) before proceeding. Do not override a `deny` silently.
 
-## Example Calls
+## 💡 Example Calls
 
 ```jsonc
 // Cheap safety gate before a destructive action
@@ -125,7 +125,7 @@ council_review_plan { "plan": "<plan text>", "objective": "ship auth v2",
                       "risk_level": "high", "mode": "deep" }
 ```
 
-## Persona Profiles (optional, for orchestration)
+## 🤖 Persona Profiles (optional, for orchestration)
 
 Every persona is also installable as a `council-<persona>` Hermes profile
 (e.g. `council-skeptic`, `council-arbiter`) so you can run a persona as a full
@@ -134,7 +134,7 @@ Install with `council install`. Each profile shares your main auth/config
 but keeps clean per-persona state. The MCP tools above do NOT require these
 profiles; they are an additive orchestration path.
 
-## Pitfalls
+## ⚠️ Pitfalls
 
 - **Do not treat a polished verdict as truth.** `verified` means the council
   parsed/weighed it, not that reality agrees. The falsifier + fastest-check
@@ -146,7 +146,7 @@ profiles; they are an additive orchestration path.
   queries are de-duplicated and cached, so a retry is cheap), or fall back to
   your own judgment — never read an error as approval.
 
-## Verification
+## 🧪 Verification
 
 A correct council response is a single JSON object containing a `verdict` (and
 for gates, `gate` ∈ allow/conditional/deny) plus a `meta` block naming the

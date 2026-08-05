@@ -7,7 +7,7 @@ metadata:
     category: research
 ---
 
-# Multi-perspective Council Analysis
+# 🎭 Multi-perspective Council Analysis
 
 Convene the Council — independent single-lens critics (Advocate, Skeptic,
 Oracle, Contrarian, ...) plus a separate Arbiter — when a decision benefits from
@@ -15,13 +15,13 @@ adversarial pressure instead of one agreeable answer. The SAME model wears each
 persona via isolated, stateless calls, so this works with a single subscription;
 provider diversity is optional escalation, not a prerequisite.
 
-## When to Use
+## 🎯 When to Use
 
 - High-stakes or irreversible decisions, plans, or claims.
 - You suspect the assistant is agreeing with you rather than being correct.
 - You want a verdict with an explicit accuracy ceiling and next checks.
 
-## How to Run
+## ▶️ How to Run
 
 Call the `council` MCP tool `council_query`:
 
@@ -33,7 +33,7 @@ Call the `council` MCP tool `council_query`:
 
 Default to bounded panels. Do NOT run every registered persona unless asked.
 
-## Output
+## 📤 Output
 
 A verdict (`allow` / `deny` / `conditional`), a capped confidence, per-critic
 claims with falsifiers and counterarguments, and the Arbiter's required checks

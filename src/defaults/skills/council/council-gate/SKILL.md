@@ -7,12 +7,12 @@ metadata:
     category: security
 ---
 
-# Council Gate
+# 🚦 Council Gate
 
 A fast, fail-safe check before a risky or irreversible action (deletes,
 deploys, schema changes, credential edits).
 
-## How to Run
+## ▶️ How to Run
 
 - Quick: `council_gate` with `action`, `context`, `risk_level`.
 - Structured: `council_preflight` with `action`, `checks`, `risk_level`.

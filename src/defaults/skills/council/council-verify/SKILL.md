@@ -7,18 +7,18 @@ metadata:
     category: research
 ---
 
-# Council Verify
+# ✅ Council Verify
 
 Fact-check or stress-test a single claim before you rely on it. Use when a
 statement sounds authoritative but is unverified, or when agreement bias is a
 risk.
 
-## How to Run
+## ▶️ How to Run
 
 Call the `council` MCP tool `council_review_claim` with `claim` (and optional
 `context`). For deeper scrutiny set `mode: deep`.
 
-## Output
+## 📤 Output
 
 Per-critic evidence, falsifiers, and the strongest counterargument, plus an
 Arbiter verdict with an accuracy ceiling: a polished claim with weak or missing

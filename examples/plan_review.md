@@ -1,10 +1,10 @@
-# Example: review a plan before coding
+# 📋 Example: review a plan before coding
 
 Use `council_review_plan` (runtime name `mcp_council_review_plan`, or the
 deprecated alias `mcp_council_council_review_plan`) to stress-test an
 implementation plan before you write code.
 
-## Call
+## 📞 Call
 
 ```jsonc
 mcp_council_review_plan {
@@ -15,7 +15,7 @@ mcp_council_review_plan {
 }
 ```
 
-## What you get back (shape)
+## 📤 What you get back (shape)
 
 ```jsonc
 {
@@ -37,7 +37,7 @@ mcp_council_review_plan {
 }
 ```
 
-## How to act on it
+## ✅ How to act on it
 
 1. Read `arbiter.most_likely_wrong_point` and `required_checks` first.
 2. If `verdict` is `conditional`/`deny`, resolve every `required_check` (or take

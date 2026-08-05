@@ -8,7 +8,7 @@
 > Timings are wall-clock for one call each and scale with backend call count;
 > your latency depends on the chosen model and provider load.
 
-## What each row demonstrates
+## 📊 What each row demonstrates
 
 - **modes** `fast` (1 critic) → `standard` (3) → `deep` (4 + 2nd arbiter pass): breadth/cost trade-off.
 - **panels**: curated lens sets for a domain (security, architecture, product, research, anti-sycophancy).
@@ -18,7 +18,7 @@
 - **evidence_search**: SSRF-guarded fetch + citation scoring; verified sources relax the accuracy ceiling.
 - **tools** `gate`/`review_plan`/`decision`: task-shaped entry points.
 
-# Council — capability & latency matrix
+# 📈 Council — capability & latency matrix
 
 _15 scenarios, 423.6s total, model `claude-haiku-4.5`._
 

@@ -1,4 +1,4 @@
-# Using the Council REST API
+# 🌐 Using the Council REST API
 
 Start the API server:
 
@@ -12,7 +12,7 @@ OpenAPI spec is served live at `GET /openapi.json` and `GET /openapi.yaml`
 (also shipped as `openapi.yaml` in the repo root). Import it into Postman,
 Insomnia, or generate a typed client with `openapi-generator`.
 
-## Endpoints
+## 🔗 Endpoints
 
 | Method | Path | Purpose |
 |--------|------|---------|
@@ -22,7 +22,7 @@ Insomnia, or generate a typed client with `openapi-generator`.
 | GET  | `/v1/runs` | Active/cached runs |
 | POST | `/v1/council/{tool}` | Run a tool (`query`,`gate`,`preflight`,`review_plan`,`review_diff`,`review_claim`,`decision`,`evaluate`) |
 
-## curl
+## 🧪 curl
 
 ```bash
 # health
@@ -53,7 +53,7 @@ curl -s -X POST http://127.0.0.1:8848/v1/council/query \
 curl -s http://127.0.0.1:8848/v1/daemon/status -H 'authorization: Bearer secret' | jq
 ```
 
-## Python (httpx)
+## 🐍 Python (httpx)
 
 ```python
 import httpx
@@ -69,7 +69,7 @@ with httpx.Client(base_url=base, timeout=600) as c:
     print(out["arbiter"]["required_checks"])
 ```
 
-## In-process (no server) — same durable daemon
+## ⚙️ In-process (no server) — same durable daemon
 
 ```python
 from council.server import call_tool      # delegates to the daemon, falls back in-process
@@ -81,7 +81,7 @@ v = ev.evaluate(content="Ship after tests pass.", question="Safe?")
 print(ev.normalized_reward(v), ev.dpo_pairs(v.raw))
 ```
 
-## MCP over HTTP / SSE (for MCP clients, not plain REST)
+## 🔌 MCP over HTTP / SSE (for MCP clients, not plain REST)
 
 ```bash
 council-server --http   # streamable-HTTP MCP at  http://HOST:PORT/mcp
@@ -91,7 +91,7 @@ council-server --sse    # SSE MCP transport
 Point any MCP client that supports HTTP/SSE transport at `http://127.0.0.1:8848/mcp`.
 See `examples/integrations.md` for per-client configuration.
 
-## Notes
+## 📝 Notes
 
 - Deep/peer-review calls take longer (more model calls). Use `gate` /
   `verdict_only` / `fast` for low-latency checks. See
