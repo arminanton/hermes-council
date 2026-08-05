@@ -488,7 +488,7 @@ graph TD
     ROOT --> WS["🟡 workspace/<br/><i>durable user state, survives updates</i>"]:::ws
     ROOT --> EX["🔵 examples/<br/><i>usage + integration guides</i>"]:::ex
     ROOT --> API_SPEC["📜 openapi.yaml<br/><i>REST API spec</i>"]:::misc
-    ROOT --> DOCS["📖 README · HANDLER · INIT · run-daemon.sh"]:::misc
+    ROOT --> DOCS["📖 README.md · LICENSE · run-daemon.sh"]:::misc
 
     SRC --> BIN["bin/council-server"]:::srcleaf
     SRC --> LIB["libs/council/"]:::srcleaf
@@ -554,7 +554,7 @@ council/
                             #   plan_review.md · diff_review.md · gate_and_evidence.md
   openapi.yaml              # REST API spec (served at /openapi.json)
   run-daemon.sh             # daemon launcher
-  README.md  HANDLER.md  INIT.md
+  README.md  LICENSE  openapi.yaml
 ```
 
 </details>
