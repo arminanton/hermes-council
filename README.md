@@ -61,69 +61,56 @@ expensive, you convene the Council.
 
 ## ✨ Headline Features
 
-<details open>
-<summary><b>The five things Council does — click any to expand the details</b></summary>
+<div align="center">
 
-<br/>
+| | Feature | What it does |
+|:--:|:--|:--|
+| 🛫 | **Preflight risky actions** | Review deploys, migrations, file ops, and public messages *before* execution. Returns a verdict, the blocking risks, the required checks, and a safer alternative. |
+| 🔍 | **Review plans & diffs** | Stress-test implementation plans and code diffs for bugs, missing tests, integration failures, security regressions, and weak assumptions. |
+| ✅ | **Stress-test claims & decisions** | Fact-check a claim or compare options against explicit criteria, and get one recommended path with its risks and gaps. |
+| 🎭 | **Adversarial deliberation** | 24 lenses across curated panels expose disagreement; the Arbiter synthesizes a calibrated verdict instead of an essay. |
+| 🗳️ | **Anonymous peer review** | Personas rank each other's anonymized outputs (Borda); the Arbiter receives the aggregate ranking and a disagreement map. |
+| ♻️ | **Durable & re-attachable** | Runs are owned by a long-lived daemon, so a dropped connection never orphans work; an identical re-issue re-attaches or reuses the cached verdict. |
+| 🔎 | **Tool-using verification** | Personas surface what they cannot confirm; one unbiased verifier agent checks it with *real* tools (or web search); personas re-decide on the findings. |
+| 🧩 | **Persona profiles** | Every persona is also a spawnable `council-*` profile + agent definition for Kanban / task orchestration. |
 
-- 🛫 **Preflight risky actions** — review deploys, migrations, file ops, and public
-  messages *before* execution. Returns a verdict, the blocking risks, the required
-  checks, and a safer alternative.
-- 🔍 **Review plans and diffs** — stress-test implementation plans and code diffs
-  for bugs, missing tests, integration failures, security regressions, and weak
-  assumptions.
-- ✅ **Stress-test claims and decisions** — fact-check a claim or compare options
-  against explicit criteria, and get one recommended path with its risks and gaps.
-- 🎭 **Adversarial deliberation** — 24 lenses across curated panels expose
-  disagreement; the Arbiter synthesizes a calibrated verdict instead of an essay.
-- 🗳️ **Anonymous peer review** — personas rank each other's anonymized outputs
-  (Borda); the Arbiter receives the aggregate ranking and a disagreement map.
-- ♻️ **Durable & re-attachable** — runs are owned by a long-lived daemon, so a
-  dropped connection never orphans work; an identical re-issue re-attaches or
-  reuses the cached verdict instead of recomputing.
-- 🔎 **Tool-using verification** — personas surface what they cannot confirm; one
-  unbiased verifier agent checks it with *real* tools (or web search); personas
-  re-decide on the findings.
-- 🧩 **Persona profiles** — every persona is also a spawnable `council-*` profile
-  + agent definition for Kanban / task orchestration.
-
-</details>
+</div>
 
 ---
 
 ## 🚀 What Makes This Version Different
 
-<details>
-<summary><b>Feature-by-feature comparison vs. the original 5-persona council</b></summary>
+A next-generation rebuild of the original 5-persona council. Same MCP contract,
+a far bigger engine underneath.
 
-<br/>
+<div align="center">
 
-| Capability | Original | Council (this build) |
-|---|---|---|
-| Personas | 5 | **24** (5 core + 18 anti-sycophancy lenses + sycophancy auditor) |
-| Bounded panels | — | **9** (truth, anti_sycophancy, architecture, ship_gate(+audited), product_strategy, research_review, fast, deep) |
-| Presets | — | **6** (balanced, security, arch, product, research, adversarial) |
-| Anonymous peer review | — | **Yes** — Borda aggregate + disagreement map |
-| Accuracy ceiling | — | **Engine-enforced** (caps confidence when evidence is thin or critics disagree) |
-| Tool-using verification | — | **Two/three-pass** — personas surface what they can't confirm, ONE unbiased verifier agent checks it with real tools (or web search), personas re-decide on the findings |
-| Sycophancy audit | — | **Yes** — scores agreement bias, can force a Devil's-Advocate re-deliberation |
-| Provider lanes | OpenRouter/OpenAI | **hermes / in-process (host-native), codex-cli, copilot-cli, gemini-cli, offline** |
-| Durability | call dies with the connection | **Daemon owns the run** — re-attach, single-flight dedup, self-recovery reaper |
-| Wall-clock safety | read-timeout only | **Hard wall-clock bound** per backend call (kills dripping-stream hangs) |
-| Persona orchestration | — | **24 spawnable `council-*` profiles** + agent defs for Kanban |
-| RL / DPO signals | DPO pairs + rewards | **Yes** — `CouncilEvaluator`, normalized rewards, DPO pairs from peer-ranking |
-| Evidence retrieval | URL fetch + search | **Yes** — SSRF-guarded fetch + search, **plus citation-quality scoring** that relaxes the ceiling |
-| Transport | stdio | **stdio + streamable-HTTP + SSE MCP + a REST API** |
-| Low-latency gate | — | **`verdict_only`** compact mode |
-| Benchmarks | roadmap | **Council-vs-single-model harness + planted-flaw dataset** |
-| Tool names | `mcp_council_council_*` | **`mcp_council_*`** (clean) + legacy aliases |
-| Layout | pip package | **`./src` (updatable) + `./workspace` (durable user state)** |
+| | Capability | Original | 🏛️ Council (this build) |
+|:--:|:--|:--|:--|
+| 🎭 | **Personas** | 5 | **24** — 5 core + 18 anti-sycophancy lenses + sycophancy auditor |
+| 🧩 | **Bounded panels** | ❌ | **9** — truth · anti_sycophancy · architecture · ship_gate(+audited) · product_strategy · research_review · fast · deep |
+| 🎚️ | **Presets** | ❌ | **6** — balanced · security · arch · product · research · adversarial |
+| 🗳️ | **Anonymous peer review** | ❌ | **✅ Borda** aggregate + disagreement map |
+| 🧭 | **Accuracy ceiling** | ❌ | **✅ Engine-enforced** — caps confidence when evidence is thin or critics disagree |
+| 🔎 | **Tool-using verification** | ❌ | **✅ Two/three-pass** — one unbiased verifier agent checks open items with real tools (or web search), personas re-decide |
+| 🪞 | **Sycophancy audit** | ❌ | **✅** scores agreement bias, can force a Devil's-Advocate re-deliberation |
+| 🔌 | **Provider lanes** | OpenRouter/OpenAI | **hermes / in-process** (host-native) · codex-cli · copilot-cli · gemini-cli · offline |
+| ♻️ | **Durability** | dies with the connection | **✅ Daemon owns the run** — re-attach · single-flight dedup · self-recovery reaper |
+| ⏱️ | **Wall-clock safety** | read-timeout only | **✅ Hard wall-clock bound** per backend call (kills dripping-stream hangs) |
+| 🤖 | **Persona orchestration** | ❌ | **24 spawnable `council-*` profiles** + agent defs for Kanban |
+| 🧠 | **RL / DPO signals** | pairs + rewards | **✅ `CouncilEvaluator`** — normalized rewards, DPO pairs from peer-ranking |
+| 🌐 | **Evidence retrieval** | URL fetch + search | **✅ SSRF-guarded** fetch + search **+ citation-quality scoring** that relaxes the ceiling |
+| 📡 | **Transport** | stdio | **stdio + streamable-HTTP + SSE MCP + REST API** |
+| ⚡ | **Low-latency gate** | ❌ | **✅ `verdict_only`** compact mode |
+| 📊 | **Benchmarks** | roadmap | **✅ Council-vs-single-model harness** + planted-flaw dataset |
+| 🏷️ | **Tool names** | `mcp_council_council_*` | **`mcp_council_*`** (clean) + legacy aliases |
+| 📦 | **Layout** | pip package | **`./src`** (updatable) + **`./workspace`** (durable user state) |
 
-It keeps everything the original shipped at the MCP surface (the same 8 tools,
-`fast`/`standard`/`deep` modes, structured verdicts, custom personas, audit logs,
-packaged skills, stdio transport) and extends it.
+</div>
 
-</details>
+> ✅ It keeps everything the original shipped at the MCP surface — the same 8
+> tools, `fast`/`standard`/`deep` modes, structured verdicts, custom personas,
+> audit logs, packaged skills, stdio transport — and extends it.
 
 ---
 
@@ -494,34 +481,46 @@ Regenerate the matrix anytime:
 
 ## 🗂️ Project Layout
 
-<details>
-<summary><b>Directory map + annotated source tree</b></summary>
-
-<br/>
-
 ```mermaid
 graph TD
-    ROOT["council/"] --> SRC["src/ — updatable runtime (ships releases)"]
-    ROOT --> WS["workspace/ — durable user state (survives updates)"]
-    ROOT --> EX["examples/ — usage + integration guides"]
-    ROOT --> API_SPEC["openapi.yaml — REST API spec"]
-    ROOT --> DOCS["README · HANDLER · INIT · run-daemon.sh"]
+    ROOT(["📦 council/"]):::root
+    ROOT --> SRC["🟢 src/<br/><i>updatable runtime, ships releases</i>"]:::src
+    ROOT --> WS["🟡 workspace/<br/><i>durable user state, survives updates</i>"]:::ws
+    ROOT --> EX["🔵 examples/<br/><i>usage + integration guides</i>"]:::ex
+    ROOT --> API_SPEC["📜 openapi.yaml<br/><i>REST API spec</i>"]:::misc
+    ROOT --> DOCS["📖 README · HANDLER · INIT · run-daemon.sh"]:::misc
 
-    SRC --> BIN["bin/council-server"]
-    SRC --> LIB["libs/council/"]
-    SRC --> DEF["defaults/ — personas · panels · profiles · skills"]
-    SRC --> TST["tests/ + benchmarks dataset"]
+    SRC --> BIN["bin/council-server"]:::srcleaf
+    SRC --> LIB["libs/council/"]:::srcleaf
+    SRC --> DEF["defaults/<br/>personas · panels · profiles · skills"]:::srcleaf
+    SRC --> TST["tests/ + benchmarks dataset"]:::srcleaf
 
-    LIB --> CORE["server.py · deliberation.py · client.py · runstore.py"]
-    LIB --> DUR["daemon.py · daemon_client.py — durability"]
-    LIB --> FEAT["evidence.py · peer_review.py · sycophancy.py · profiles.py"]
-    LIB --> IFACE["api.py · cli.py · audit.py"]
-    LIB --> RL["rl/ — CouncilEvaluator (rewards + DPO)"]
-    LIB --> BENCH["benchmarks/ — matrix + council-vs-single harness"]
+    LIB --> CORE["🧠 server · deliberation · client · runstore"]:::lib
+    LIB --> DUR["♻️ daemon · daemon_client<br/><i>durability</i>"]:::lib
+    LIB --> FEAT["🛡️ evidence · peer_review · sycophancy · profiles"]:::lib
+    LIB --> IFACE["🔌 api · cli · audit"]:::lib
+    LIB --> VER["🔎 verifier_agent<br/><i>tool-using verification</i>"]:::lib
+    LIB --> RL["🧮 rl/ — CouncilEvaluator (rewards + DPO)"]:::lib
+    LIB --> BENCH["📊 benchmarks/ — matrix + council-vs-single"]:::lib
 
-    WS --> WSD["personas/ · panels/ · config/ · audit/ · runs/ · state/"]
-    EX --> EXD["integrations · api_usage · benchmark_matrix · plan/diff/gate"]
+    WS --> WSD["personas · panels · config · audit · runs · state"]:::wsleaf
+    EX --> EXD["integrations · api_usage · benchmark_matrix · plan/diff/gate"]:::exleaf
+
+    classDef root fill:#3b0764,stroke:#a855f7,stroke-width:3px,color:#f5f3ff
+    classDef src fill:#14532d,stroke:#22c55e,stroke-width:2px,color:#dcfce7
+    classDef ws fill:#422006,stroke:#f59e0b,stroke-width:2px,color:#fef3c7
+    classDef ex fill:#0c4a6e,stroke:#38bdf8,stroke-width:2px,color:#e0f2fe
+    classDef misc fill:#1e293b,stroke:#64748b,stroke-width:2px,color:#e2e8f0
+    classDef lib fill:#052e16,stroke:#22c55e,color:#dcfce7
+    classDef srcleaf fill:#166534,stroke:#4ade80,color:#f0fdf4
+    classDef wsleaf fill:#1c1917,stroke:#f59e0b,color:#fef3c7
+    classDef exleaf fill:#082f49,stroke:#38bdf8,color:#e0f2fe
 ```
+
+<details>
+<summary><b>📋 Annotated source tree</b> (every file, one line each)</summary>
+
+<br/>
 
 ```text
 council/
