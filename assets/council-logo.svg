@@ -1,0 +1,70 @@
+<svg width="200" height="200" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Council logo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="200" y2="200" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1e2440"/>
+      <stop offset="1" stop-color="#0f1428"/>
+    </linearGradient>
+    <linearGradient id="pillar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5eead4"/>
+      <stop offset="1" stop-color="#2dd4bf"/>
+    </linearGradient>
+    <radialGradient id="node" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fcd34d"/>
+      <stop offset="1" stop-color="#f59e0b"/>
+    </radialGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="3" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <!-- rounded card -->
+  <rect x="2" y="2" width="196" height="196" rx="40" fill="url(#bg)" stroke="#334155" stroke-width="2"/>
+
+  <!-- 5 deliberation nodes in a semicircle (the panel) -->
+  <g filter="url(#glow)">
+    <circle cx="52"  cy="66" r="6"  fill="url(#node)"/>
+    <circle cx="76"  cy="50" r="6.5" fill="url(#node)"/>
+    <circle cx="100" cy="44" r="7"  fill="url(#node)"/>
+    <circle cx="124" cy="50" r="6.5" fill="url(#node)"/>
+    <circle cx="148" cy="66" r="6"  fill="url(#node)"/>
+  </g>
+  <!-- deliberation links -->
+  <g stroke="#5eead4" stroke-width="1.4" opacity="0.45">
+    <line x1="52" y1="66" x2="76"  y2="50"/>
+    <line x1="76" y1="50" x2="100" y2="44"/>
+    <line x1="100" y1="44" x2="124" y2="50"/>
+    <line x1="124" y1="50" x2="148" y2="66"/>
+    <line x1="52" y1="66" x2="100" y2="44"/>
+    <line x1="148" y1="66" x2="100" y2="44"/>
+  </g>
+
+  <!-- pediment (temple roof) -->
+  <path d="M40 92 L100 70 L160 92 Z" fill="url(#pillar)"/>
+  <!-- architrave -->
+  <rect x="44" y="92" width="112" height="8" rx="2" fill="#5eead4"/>
+
+  <!-- four pillars -->
+  <g fill="url(#pillar)">
+    <rect x="52"  y="104" width="12" height="52" rx="2"/>
+    <rect x="82"  y="104" width="12" height="52" rx="2"/>
+    <rect x="106" y="104" width="12" height="52" rx="2"/>
+    <rect x="136" y="104" width="12" height="52" rx="2"/>
+  </g>
+  <!-- stylobate (base steps) -->
+  <rect x="42" y="158" width="116" height="7" rx="2" fill="#5eead4"/>
+  <rect x="36" y="167" width="128" height="7" rx="2" fill="#2dd4bf"/>
+
+  <!-- balanced scales of judgment, centered over the temple -->
+  <g stroke="#fcd34d" stroke-width="2.4" stroke-linecap="round" filter="url(#glow)">
+    <line x1="100" y1="112" x2="100" y2="140"/>
+    <line x1="76"  y1="122" x2="124" y2="122"/>
+    <line x1="76"  y1="122" x2="70"  y2="134"/>
+    <line x1="76"  y1="122" x2="82"  y2="134"/>
+    <line x1="124" y1="122" x2="118" y2="134"/>
+    <line x1="124" y1="122" x2="130" y2="134"/>
+  </g>
+  <path d="M68 134 a8 8 0 0 0 16 0 Z" fill="url(#node)" opacity="0.9"/>
+  <path d="M116 134 a8 8 0 0 0 16 0 Z" fill="url(#node)" opacity="0.9"/>
+  <circle cx="100" cy="110" r="3.5" fill="#fcd34d"/>
+</svg>

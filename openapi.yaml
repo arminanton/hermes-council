@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Council REST API
-  version: "0.4.0"
+  version: "1.1.1"
   description: |
     Durable, adversarial preflight and decision review for autonomous agents.
     Every `/v1/council/{tool}` call delegates to the durable Council daemon
@@ -13,6 +13,7 @@ info:
     loopback and front with a TLS-terminating reverse proxy for remote exposure.
   license:
     name: MIT
+    identifier: MIT
 servers:
   - url: http://127.0.0.1:8848
     description: Local (default bind)
@@ -39,7 +40,7 @@ paths:
                     items: { type: string }
               example:
                 ok: true
-                service: hermes-council
+                service: council
                 tools: [decision, evaluate, gate, preflight, query, review_claim, review_diff, review_plan]
   /v1/daemon/status:
     get:
