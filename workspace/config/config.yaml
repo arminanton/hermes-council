@@ -1,0 +1,10 @@
+version: 1
+# Council provider+model. Per user policy:
+#   primary: copilot-cli / claude-opus-4.7
+#   fallback rotation handled by the dispatcher when token caps hit
+provider: copilot-cli
+model: claude-opus-4.7
+mode: standard
+audit_dir: audit
+max_parallel: 1
+panels_default: truth

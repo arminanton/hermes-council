@@ -1,0 +1,27 @@
+#!/mnt/devvm/custom/hermes/council/.venv/bin/python3
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+# The Council runs entirely on its OWN venv — self-contained across ALL provider
+# lanes (copilot / codex / offline / evidence-search AND the 'hermes' lane). The
+# hermes lane reasons via hermes' agent.auxiliary_client, whose only 3rd-party
+# runtime need is the OpenAI-compatible client (copilot/most providers route
+# through it); that dep lives in council's own venv (see requirements.txt), so
+# the council never borrows the hermes venv. COUNCIL_HERMES_SRC only puts hermes'
+# PURE-PYTHON source on the path so `import agent.auxiliary_client` resolves.
+
+script_src = Path(__file__).resolve().parents[1]
+os.environ.setdefault("COUNCIL_SRC", str(script_src))
+for libs in [script_src / "libs", Path(os.environ["COUNCIL_SRC"]) / "libs"]:
+    if str(libs) not in sys.path:
+        sys.path.insert(0, str(libs))
+
+from council.server import main
+
+if __name__ == "__main__":
+    raise SystemExit(main())

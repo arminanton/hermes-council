@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+script_src = Path(__file__).resolve().parents[1]
+# Import code from the launcher source tree. COUNCIL_SRC still controls runtime
+# resource paths; when unset, default it to the launcher source tree.
+os.environ.setdefault("COUNCIL_SRC", str(script_src))
+for libs in [script_src / "libs", Path(os.environ["COUNCIL_SRC"]) / "libs"]:
+    if str(libs) not in sys.path:
+        sys.path.insert(0, str(libs))
+
+from council.cli import main
+
+if __name__ == "__main__":
+    raise SystemExit(main())

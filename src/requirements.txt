@@ -1,0 +1,24 @@
+# Council runtime dependencies (own venv, fully decoupled from Hermes).
+#   python3.11 -m venv .venv && .venv/bin/pip install -r requirements.txt
+
+# MCP server transport (FastMCP stdio/http/sse).
+mcp==1.26.0
+
+# The 'hermes' provider lane reasons via hermes' agent.auxiliary_client, whose
+# only 3rd-party runtime need is the OpenAI-compatible client (copilot and most
+# providers route through it). Pinned to hermes' version to avoid wire drift.
+# This is what lets the hermes lane run on the COUNCIL's OWN venv (no borrowing
+# the hermes venv). A DIRECT Anthropic provider additionally needs `anthropic`
+# (optional; uncomment if you configure a direct-anthropic council model).
+openai==2.24.0
+# anthropic==0.75.0   # optional: only for a direct (non-copilot) anthropic lane
+
+# REQUIRED for the provenance probe to read real cmx.db/state.db FTS5-*trigram*
+# stores. OL8 stdlib sqlite3 (3.26, old glibc) lacks the trigram tokenizer; this
+# is the SAME prebuilt static wheel Hermes uses (SQLite 3.53.1). Local wheel
+# (not on the public index for aarch64):
+/mnt/devvm/custom/sqlite/pysqlite3-wheel/dist/pysqlite3-0.6.0-cp311-cp311-linux_aarch64.whl
+
+# Dev/test only:
+pytest==9.1.1
+pyyaml==6.0.3

@@ -1,0 +1,398 @@
+"""Content-addressed, durable run store for the Council.
+
+Gives every council run a stable identity (a content hash of tool + args) so
+that the council becomes resilient instead of fragile:
+
+  * **Single-flight dedup** — identical concurrent queries share ONE
+    computation. Five autopilot sessions (or a re-issued query) asking the
+    same thing no longer fan out into five full N-call deliberations against
+    the same provider, which is itself a cause of the slow/dripping streams
+    that trigger the hangs.
+  * **Durable result reuse** — a completed verdict is cached on disk and
+    re-served within a TTL. When a transport drop orphans a call and the agent
+    re-issues the *same* query, the second call returns the first call's result
+    instantly instead of recomputing for another ~85s.
+  * **Graceful cancellation** — every run carries a cancel flag + phase, so a
+    supervisor can observe and stop a genuinely stuck run WITHOUT killing the
+    process (no "weak server that needs killing").
+
+This module holds no provider logic — it wraps the existing deliberation core.
+It is used by :mod:`council.daemon` (the primary path, one process so
+the in-memory registry gives full single-flight) and by the in-process
+fallback in :mod:`council.server` (degraded mode: disk cache only).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .paths import get_paths
+
+
+class CouncilCancelled(Exception):
+    """Raised inside a run when its cancel flag has been set by a supervisor."""
+
+
+class CouncilBackendUnavailable(RuntimeError):
+    """Raised when the council backend (LLM provider) is unreachable or returns
+    a transient transport-level error (HTTP 4xx/5xx, malformed/invalid response,
+    timeout, connection drop) AFTER exhausting retries.
+
+    This is explicitly NOT a substantive review verdict. Consumers MUST treat it
+    as "the judge could not be reached" (an infrastructure failure to retry or
+    surface as an LLM-server error), never as a "deny"/"fail"/"changes-requested"
+    decision about the work under review. Conflating the two is what makes a
+    flaky provider silently block completed work.
+
+    Attributes:
+        attempts: how many backend attempts were made before giving up.
+        last_error: the final underlying exception string.
+    """
+
+    def __init__(self, message: str, *, attempts: int = 0, last_error: str = ""):
+        super().__init__(message)
+        self.attempts = attempts
+        self.last_error = last_error
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def result_ttl() -> float:
+    """How long a cached verdict may be re-served (seconds)."""
+    return _env_float("COUNCIL_RESULT_TTL", 900.0)
+
+
+def ceiling_for(mode: str) -> float:
+    """Wall-clock ceiling for a run of ``mode`` (seconds).
+
+    A run exceeding this is reaped: marked failed with a clear error and
+    cached, so a re-issue returns the error fast instead of hanging toward the
+    client's multi-hour tool timeout.
+
+    Ceilings are deliberately generous: the REAL per-call bound is
+    ``COUNCIL_HERMES_TIMEOUT`` (180s) enforced in ``client._bounded_call_llm``,
+    so a legitimate run is already capped at roughly (sequential phases x 180s).
+    The reaper is only a backstop for pathology the per-call bound misses, so it
+    must sit ABOVE the worst-case legitimate run to avoid false-reaping a slow
+    deep panel (parallel deliberator waves + optional devil/peer + 1-2 arbiters).
+    Even the loosest ceiling (deep, 1500s) bounds a hang to ~25min vs the old
+    14400s (4h). Override per mode with COUNCIL_CEILING_FAST/STANDARD/DEEP/DEFAULT.
+    """
+    m = (mode or "standard").strip().lower()
+    table = {
+        "fast": _env_float("COUNCIL_CEILING_FAST", 420.0),
+        "standard": _env_float("COUNCIL_CEILING_STANDARD", 900.0),
+        "truth": _env_float("COUNCIL_CEILING_STANDARD", 900.0),
+        "deep": _env_float("COUNCIL_CEILING_DEEP", 1500.0),
+    }
+    return table.get(m, _env_float("COUNCIL_CEILING_DEFAULT", 900.0))
+
+
+def _canonical(value: Any) -> Any:
+    """Deterministic, hashable normalization of arbitrary tool args."""
+    if isinstance(value, dict):
+        return {k: _canonical(value[k]) for k in sorted(value) if value[k] is not None}
+    if isinstance(value, (list, tuple)):
+        return [_canonical(v) for v in value]
+    if isinstance(value, str):
+        return value.strip()
+    return value
+
+
+def job_key(tool: str, args: dict[str, Any]) -> str:
+    """Stable content hash identifying a run by its inputs."""
+    payload = json.dumps(
+        {"tool": tool, "args": _canonical(args or {})},
+        sort_keys=True,
+        ensure_ascii=False,
+        default=str,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+
+
+def _display_question(tool: str, args: dict[str, Any]) -> str:
+    for k in ("question", "claim", "content", "plan", "diff", "action"):
+        v = args.get(k)
+        if isinstance(v, str) and v.strip():
+            return v.strip()[:200]
+    if args.get("options"):
+        return f"options={args['options']}"[:200]
+    return tool
+
+
+@dataclass
+class RunState:
+    """Mutable lifecycle state for one content-addressed run."""
+
+    key: str
+    tool: str
+    mode: str
+    question: str
+    args: dict[str, Any] = field(default_factory=dict, repr=False)
+    status: str = "running"  # running | done | error | cancelled
+    phase: str = "starting"
+    result: dict[str, Any] | None = None
+    error: str | None = None
+    provider: str = ""
+    model: str = ""
+    started: float = field(default_factory=time.monotonic)
+    started_wall: float = field(default_factory=time.time)
+    updated: float = field(default_factory=time.monotonic)
+    pid: int = field(default_factory=os.getpid)
+    child_pids: set[int] = field(default_factory=set)
+    cancel_reason: str = ""
+    _cancel: threading.Event = field(default_factory=threading.Event, repr=False)
+    _done: threading.Event = field(default_factory=threading.Event, repr=False)
+
+    @property
+    def age(self) -> float:
+        return time.monotonic() - self.started
+
+    def is_cancelled(self) -> bool:
+        return self._cancel.is_set()
+
+    def set_phase(self, phase: str) -> None:
+        self.phase = phase
+        self.updated = time.monotonic()
+        if self._cancel.is_set():
+            raise CouncilCancelled(self.cancel_reason or "run cancelled")
+
+    def checkpoint(self) -> None:
+        """Cancel-aware no-op to call at phase boundaries / inside backend waits."""
+        if self._cancel.is_set():
+            raise CouncilCancelled(self.cancel_reason or "run cancelled")
+
+    def to_public(self) -> dict[str, Any]:
+        return {
+            "key": self.key,
+            "tool": self.tool,
+            "mode": self.mode,
+            "question": self.question,
+            "status": self.status,
+            "phase": self.phase,
+            "age_s": round(self.age, 1),
+            "provider": self.provider,
+            "model": self.model,
+            "pid": self.pid,
+            "child_pids": sorted(self.child_pids),
+            "cancelled": self.is_cancelled(),
+            "cancel_reason": self.cancel_reason,
+        }
+
+
+class RunStore:
+    """In-memory run registry backed by a durable on-disk result cache."""
+
+    def __init__(self, runs_dir: Path | None = None) -> None:
+        self._runs: dict[str, RunState] = {}
+        self._lock = threading.RLock()
+        self._dir = runs_dir or (get_paths().workspace / "runs")
+        try:
+            self._dir.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+
+    # ---- disk cache ---------------------------------------------------- #
+    def _path(self, key: str) -> Path:
+        return self._dir / f"{key}.json"
+
+    def _load_cached(self, key: str) -> dict[str, Any] | None:
+        p = self._path(key)
+        try:
+            if not p.exists():
+                return None
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        if time.time() - float(data.get("cached_at", 0)) > result_ttl():
+            return None
+        if data.get("status") not in ("done", "error"):
+            return None
+        return data
+
+    def _save_cached(self, st: RunState) -> None:
+        try:
+            tmp = self._path(st.key).with_suffix(".json.tmp")
+            tmp.write_text(
+                json.dumps(
+                    {
+                        "key": st.key,
+                        "tool": st.tool,
+                        "mode": st.mode,
+                        "status": st.status,
+                        "result": st.result,
+                        "error": st.error,
+                        "cached_at": time.time(),
+                        "started_wall": st.started_wall,
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            os.replace(tmp, self._path(st.key))
+        except Exception:
+            pass
+
+    # ---- lifecycle ----------------------------------------------------- #
+    def get_or_create(self, tool: str, args: dict[str, Any]) -> tuple[RunState, bool]:
+        """Return ``(state, is_new)`` for the content hash of ``tool``+``args``.
+
+        ``is_new`` is True only for the caller that must actually compute the
+        run. A fresh cached result or an in-flight run yields ``is_new=False``
+        (single-flight); such callers should :meth:`wait` for the result.
+        """
+        key = job_key(tool, args)
+        mode = str(args.get("mode", "standard"))
+        question = _display_question(tool, args)
+        with self._lock:
+            st = self._runs.get(key)
+            if st is not None and st.status in ("running", "done"):
+                return st, False
+            cached = self._load_cached(key)
+            if cached is not None:
+                st = RunState(
+                    key=key,
+                    tool=tool,
+                    mode=mode,
+                    question=question,
+                    status=cached["status"],
+                    result=cached.get("result"),
+                    error=cached.get("error"),
+                )
+                st._done.set()
+                self._runs[key] = st
+                return st, False
+            st = RunState(key=key, tool=tool, mode=mode, question=question, args=dict(args or {}))
+            self._runs[key] = st
+            return st, True
+
+    def complete(
+        self,
+        st: RunState,
+        *,
+        result: dict[str, Any] | None = None,
+        error: str | None = None,
+        status: str | None = None,
+    ) -> None:
+        with self._lock:
+            st.result = result
+            st.error = error
+            st.status = status or ("error" if error else "done")
+            st.updated = time.monotonic()
+            st._done.set()
+            if st.status in ("done", "error"):
+                self._save_cached(st)
+
+    def cancel(self, key: str, reason: str = "supervisor") -> bool:
+        with self._lock:
+            st = self._runs.get(key)
+            if st is None or st.status not in ("running",):
+                return False
+            st.cancel_reason = reason
+            st._cancel.set()
+            pids = list(st.child_pids)
+        for pid in pids:
+            _safe_kill(pid)
+        return True
+
+    def get(self, key: str) -> RunState | None:
+        with self._lock:
+            return self._runs.get(key)
+
+    def wait(self, key: str, timeout: float) -> RunState | None:
+        st = self.get(key)
+        if st is None:
+            return None
+        st._done.wait(timeout=max(0.0, timeout))
+        return st
+
+    def snapshot(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [st.to_public() for st in self._runs.values()]
+
+    def forget_finished(self, older_than: float = 60.0) -> None:
+        """Drop finished runs from memory once their result is on disk."""
+        now = time.monotonic()
+        with self._lock:
+            for key in list(self._runs):
+                st = self._runs[key]
+                if st.status in ("done", "error", "cancelled") and (now - st.updated) > older_than:
+                    self._runs.pop(key, None)
+
+    def reap(self) -> list[str]:
+        """Cancel runs that have exceeded their per-mode wall-clock ceiling.
+
+        Returns the keys reaped. This is the daemon's self-recovery: a stuck
+        run is bounded and turned into a cached error, never an unbounded hang.
+        """
+        reaped: list[str] = []
+        with self._lock:
+            overdue = [
+                st
+                for st in self._runs.values()
+                if st.status == "running"
+                and not st.is_cancelled()
+                and st.age > ceiling_for(st.mode)
+            ]
+        for st in overdue:
+            self.cancel(st.key, reason=f"exceeded {ceiling_for(st.mode):.0f}s ceiling")
+            reaped.append(st.key)
+        return reaped
+
+    def cleanup_disk(self) -> int:
+        """Delete expired cache files. Returns count removed."""
+        removed = 0
+        ttl = result_ttl()
+        try:
+            for p in self._dir.glob("*.json"):
+                try:
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                    if time.time() - float(data.get("cached_at", 0)) > ttl:
+                        p.unlink()
+                        removed += 1
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        return removed
+
+
+def _safe_kill(pid: int) -> None:
+    import signal
+
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+
+
+# --------------------------------------------------------------------------- #
+# Thread-local active-run binding                                              #
+# --------------------------------------------------------------------------- #
+# The daemon worker binds the RunState for the thread that drives a tool call,
+# so run_council() (and every tool that wraps it: gate/evaluate/decision/...)
+# transparently picks up cancel + phase reporting without each entry point
+# growing a cancel_check parameter. Deliberator sub-threads receive the resolved
+# callable explicitly from run_council, so they do not depend on this binding.
+_tls = threading.local()
+
+
+def bind_run(st: "RunState | None") -> None:
+    _tls.run = st
+
+
+def current_run() -> "RunState | None":
+    return getattr(_tls, "run", None)
+

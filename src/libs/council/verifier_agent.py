@@ -1,0 +1,537 @@
+"""Engine-run verification agent — the Council's OWN tool-using verifier.
+
+The Council personas are TEXT reasoners: they cannot open a file, run a command,
+or fetch a URL. So when a claim needs real-world grounding, a persona can only
+say "this is unverified" — it cannot go and check. This module is the missing
+half: a single, bounded, tool-enabled agent the ENGINE runs (never a persona) to
+gather first-class evidence, which is then fed back to the text personas.
+
+Design (locked Council architecture — the engine observes reality, personas judge
+its receipts; verification is chosen by the engine, executed by the engine):
+
+  * ONE verifier per deliberation, not N. The personas surface WHAT they cannot
+    confirm (their falsifiers / assumptions / open questions); the engine
+    aggregates those into a single verification brief; the verifier checks them
+    all in one unbiased pass; the findings become shared evidence for every
+    persona's next pass. This avoids M personas each re-verifying the same fact.
+
+  * Provider-aware, harness-agnostic. The verifier drives whatever agent CLI the
+    active provider names:
+      - ``copilot``      -> the GitHub Copilot CLI (``copilot -p`` WITH a bounded
+                            tool allowlist: read files, run read-only shell, fetch
+                            URLs). This is the copilot-native path.
+      - ``codex``        -> ``codex exec`` (read-only sandbox).
+      - anything else / unavailable -> returns an empty finding set (the council
+        degrades to its built-in SSRF web-evidence + text reasoning, never hangs).
+
+  * Bounded by construction. Hard wall-clock timeout (COUNCIL_VERIFIER_TIMEOUT,
+    default 180s) enforced by the same subprocess-kill machinery the CLI lanes
+    use, plus a strict tool allowlist so the agent cannot wander. This is the
+    direct fix for the historic multi-thousand-second hang: tools are enabled but
+    FENCED (allowlist + deadline), not wide-open (--allow-all-tools) and not
+    disabled (--available-tools "").
+
+The verifier returns a list of *finding dicts* shaped like the engine's
+verification receipts, so ``deliberation._format_receipts`` can render them as
+first-class evidence with zero new plumbing:
+
+    {"label": "<what was checked>", "status": "pass|fail|unverified",
+     "detail": "<verbatim finding>", "command": "<optional tool/command>"}
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import sys
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+
+# Providers whose agent CLI can actually run tools for verification.
+_AGENT_PROVIDERS = {"copilot", "copilot-cli", "codex", "codex-cli"}
+
+
+def verification_enabled(provider: str | None, mode: str | None = None) -> bool:
+    """True when the engine should run the verification pass.
+
+    GENERAL council capability (William: "this structure is for council usage in
+    general, not only for copilot; hermes uses the same automatically"). The
+    two-pass structure — personas surface what they cannot confirm, ONE unbiased
+    verifier checks it, personas re-decide with the findings — improves accuracy
+    for ANY provider and any entry point (MCP tool call, autopilot auto-review).
+
+    Gating is by COST, not provider: skipped in ``fast`` mode (speed lane) and via
+    the operator kill-switch COUNCIL_VERIFIER=0. Otherwise on. The *strategy* then
+    adapts to what the provider can do (see choose_strategy):
+      - agent CLI (copilot/codex) -> a real tool-using verifier agent
+      - anything else (hermes/offline/gemini) -> web-search verification of the
+        open items (universal via evidence.py; no host tools required).
+    """
+    if os.environ.get("COUNCIL_VERIFIER", "1").strip().lower() in {"0", "false", "no", "off"}:
+        return False
+    if (mode or "").strip().lower() == "fast":
+        return False
+    return True
+
+
+def choose_strategy(provider: str | None) -> str:
+    """Pick the verification strategy for a provider: 'agent' or 'search'.
+
+    'agent' when the provider names a tool-capable CLI we can drive (copilot/
+    codex) AND that CLI is on PATH; otherwise 'search' (universal web-evidence
+    verification of the open items, works under hermes/any text provider).
+    """
+    p = (provider or os.environ.get("COUNCIL_PROVIDER", "")).strip().lower()
+    if p in _AGENT_PROVIDERS:
+        binary = os.environ.get("COPILOT_CLI", "copilot") if p.startswith("copilot") \
+            else os.environ.get("CODEX_CLI", "codex")
+        if shutil.which(binary):
+            return "agent"
+    return "search"
+
+
+def _verifier_timeout() -> float:
+    try:
+        return max(10.0, float(os.environ.get("COUNCIL_VERIFIER_TIMEOUT", "180")))
+    except (TypeError, ValueError):
+        return 180.0
+
+
+def _bounded_tool_allowlist() -> str:
+    """The FENCED tool set the verifier may use (comma list, override-able).
+
+    Read-only-ish by default: read files, run shell (for read-only checks like
+    ls/cat/grep/curl), fetch URLs. The operator can widen/narrow via
+    COUNCIL_VERIFIER_TOOLS. Kept deliberately small so the agent cannot wander
+    into a multi-thousand-second exploration (the historic hang)."""
+    return os.environ.get("COUNCIL_VERIFIER_TOOLS", "shell,read,fetch").strip()
+
+
+# --------------------------------------------------------------------------- #
+# Verification brief: distilled from the personas' own "what I can't confirm"  #
+# --------------------------------------------------------------------------- #
+def build_brief(question: str, deliberations: list[dict[str, Any]], *, max_items: int = 12) -> list[str]:
+    """Aggregate the open verification questions the text personas surfaced.
+
+    Each deliberator emits ``falsifier`` (the observation that would prove it
+    wrong), ``assumptions`` (load-bearing, must-hold), and
+    ``best_counterargument``. Those ARE the checkable items — the things a
+    tool-using agent should confirm or refute. We dedupe + cap them into one
+    unbiased brief so the verifier checks each concern exactly once.
+
+    Returns a flat list of item strings (back-compat). For per-persona
+    attribution (so one persona's need does not mislead another's lens on the
+    second pass), use :func:`build_brief_attributed`.
+    """
+    return [it["item"] for it in build_brief_attributed(question, deliberations, max_items=max_items)]
+
+
+def build_brief_attributed(
+    question: str, deliberations: list[dict[str, Any]], *, max_items: int = 12
+) -> list[dict[str, Any]]:
+    """Like :func:`build_brief` but keeps ATTRIBUTION: which persona asked for what.
+
+    William's refinement: the personas are drafted to seek DIFFERENT perspectives,
+    so the verifier must gather each persona's need as first-class evidence WITHOUT
+    letting one persona's framing contaminate another's lens. We therefore dedupe
+    the *checks* (the verifier runs each unique item once) but remember every
+    persona that asked for it, so the second pass can hand each persona back the
+    findings for ITS OWN concerns.
+
+    Returns a list of ``{"item": str, "personas": [persona_id, ...],
+    "kinds": [falsifier|assumption|counter, ...]}`` in first-seen order.
+    """
+    order: list[str] = []
+    by_item: dict[str, dict[str, Any]] = {}
+
+    def _add(text: Any, persona: str, kind: str) -> None:
+        s = str(text or "").strip()
+        if not s or len(s) < 8:
+            return
+        key = s.lower()[:120]
+        if key not in by_item:
+            by_item[key] = {"item": s, "personas": [], "kinds": []}
+            order.append(key)
+        rec = by_item[key]
+        if persona and persona not in rec["personas"]:
+            rec["personas"].append(persona)
+        if kind not in rec["kinds"]:
+            rec["kinds"].append(kind)
+
+    for d in deliberations or []:
+        pid = str(d.get("persona") or d.get("role") or "critic")
+        _add(d.get("falsifier"), pid, "falsifier")
+        for a in (d.get("assumptions") or []):
+            _add(a, pid, "assumption")
+    # Counterarguments are secondary — include only if we have room.
+    if len(order) < max_items:
+        for d in deliberations or []:
+            pid = str(d.get("persona") or d.get("role") or "critic")
+            _add(d.get("best_counterargument"), pid, "counter")
+
+    return [by_item[k] for k in order[:max_items]]
+
+
+def _verifier_prompt(question: str, brief: list[str], context: str = "") -> str:
+    """The instruction handed to the tool-using verifier agent."""
+    numbered = "\n".join(f"{i+1}. {item}" for i, item in enumerate(brief))
+    ctx = f"\n\nContext under review:\n{context.strip()[:2000]}" if context.strip() else ""
+    return (
+        "You are the Council's VERIFIER. A panel of text-only critics is judging "
+        "the claim below but cannot run tools. Your job: use your available tools "
+        "(read files, run read-only shell commands, fetch URLs) to CHECK each open "
+        "item and report what you actually observed — not what you assume.\n\n"
+        f"Claim / question under review:\n{question.strip()[:2000]}{ctx}\n\n"
+        "Open items to verify (from the critics):\n"
+        f"{numbered}\n\n"
+        "For EACH item, actually check it with a tool where possible. Then respond "
+        "with ONLY a JSON array — no prose, no markdown fences — where each element is:\n"
+        '  {"label": "<the item, short>", "status": "pass|fail|unverified", '
+        '"detail": "<what you OBSERVED, with the concrete evidence>", '
+        '"command": "<the tool/command you ran, or empty>"}\n'
+        "Rules: status=pass only if a tool observation supports it; status=fail if "
+        "an observation refutes it; status=unverified if you could not check it. "
+        "Never claim pass/fail without a real observation. Be unbiased: you are not "
+        "arguing for either side, only reporting what the tools show."
+    )
+
+
+def _agent_command(provider: str, model: str, prompt: str) -> list[str] | None:
+    """Build the tool-ENABLED agent command for a verification run.
+
+    Distinct from client._cli_command (which DISABLES tools for text personas):
+    here we deliberately grant a BOUNDED tool allowlist so the verifier can
+    observe reality, fenced by the deadline enforced in run_verification.
+    """
+    p = provider.strip().lower()
+    if p in {"copilot", "copilot-cli"}:
+        binary = os.environ.get("COPILOT_CLI", "copilot")
+        tools = _bounded_tool_allowlist()
+        cmd = [binary, "--model", model]
+        # Reasoning effort for the verifier. It does real analysis (decide what to
+        # check, interpret tool output), so a mid effort is a sensible default —
+        # higher than the text personas' (whose effort is unset/low) but bounded by
+        # the hard verifier timeout. Override with COUNCIL_VERIFIER_EFFORT; falls
+        # back to COUNCIL_REASONING_EFFORT, else 'medium'. Empty string disables.
+        _eff = os.environ.get("COUNCIL_VERIFIER_EFFORT")
+        if _eff is None:
+            _eff = os.environ.get("COUNCIL_REASONING_EFFORT", "medium")
+        effort = (_eff or "").strip()
+        if effort:
+            cmd += ["--effort", effort]
+        # Context window tier: the copilot CLI exposes --context <default|long_context>.
+        # The verifier may read sizeable files/output, so allow opting into the long
+        # window via COUNCIL_VERIFIER_CONTEXT (accepts 'long'/'long_context' or
+        # 'default'); unset = the CLI's persisted default.
+        ctx_size = os.environ.get("COUNCIL_VERIFIER_CONTEXT", "").strip().lower()
+        if ctx_size:
+            tier = "long_context" if ctx_size in {"long", "long_context", "large"} else "default"
+            cmd += ["--context", tier]
+        if tools:
+            # Bounded allowlist — NOT --allow-all-tools (the historic hang cause).
+            cmd += ["--allow-tool", *[t for t in tools.replace(",", " ").split() if t]]
+        cmd += ["-p", prompt]
+        return cmd
+    if p in {"codex", "codex-cli"}:
+        binary = os.environ.get("CODEX_CLI", "codex")
+        # codex read-only sandbox already permits reads; no wide-open write.
+        return [binary, "exec", "--skip-git-repo-check", "--sandbox", "read-only",
+                "--ephemeral", "--model", model, prompt]
+    return None
+
+
+async def _run_agent_async(command: list[str], *, timeout: float, audit_dir: Path) -> tuple[str, int]:
+    """Run the verifier subprocess with a hard deadline + audit log. Returns (stdout, rc)."""
+    run_id = f"{time.strftime('%Y%m%dT%H%M%S')}-verifier-{uuid.uuid4().hex[:8]}"
+    log_path = audit_dir / f"run-{run_id}.log"
+    try:
+        log_fh = open(log_path, "wb", buffering=0)
+        log_fh.write(
+            (f"# council VERIFIER run {run_id}\n# command: {' '.join(command[:-1])} "
+             f"<PROMPT len={len(command[-1])}>\n# timeout: {timeout}s\n"
+             f"# ---- output ----\n").encode("utf-8", "replace")
+        )
+    except Exception:
+        log_fh = None
+
+    proc = await asyncio.create_subprocess_exec(
+        *command,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        try:
+            await proc.wait()
+        except Exception:
+            pass
+        if log_fh:
+            try:
+                log_fh.write(f"\n# ---- TIMEOUT after {timeout}s ----\n".encode("utf-8"))
+                log_fh.close()
+            except Exception:
+                pass
+        return "", 124
+    text = (out or b"").decode("utf-8", "replace")
+    if log_fh:
+        try:
+            log_fh.write((out or b""))
+            if err:
+                log_fh.write(b"\n# ---- stderr ----\n" + err)
+            log_fh.close()
+        except Exception:
+            pass
+    return text, proc.returncode if proc.returncode is not None else 0
+
+
+def _parse_findings(text: str) -> list[dict[str, Any]]:
+    """Extract the JSON findings array from the verifier's output (tolerant)."""
+    if not text:
+        return []
+    # Find the first '[' ... matching ']' that parses as a list of dicts.
+    start = text.find("[")
+    while start != -1:
+        depth = 0
+        for i in range(start, len(text)):
+            c = text[i]
+            if c == "[":
+                depth += 1
+            elif c == "]":
+                depth -= 1
+                if depth == 0:
+                    chunk = text[start:i + 1]
+                    try:
+                        data = json.loads(chunk)
+                        if isinstance(data, list):
+                            out = []
+                            for it in data:
+                                if isinstance(it, dict) and (it.get("label") or it.get("detail")):
+                                    out.append({
+                                        "label": str(it.get("label", ""))[:200],
+                                        "status": str(it.get("status", "unverified")).strip().lower()[:20],
+                                        "detail": str(it.get("detail", ""))[:1500],
+                                        "command": str(it.get("command", ""))[:400],
+                                    })
+                            if out:
+                                return out
+                    except Exception:
+                        pass
+                    break
+        start = text.find("[", start + 1)
+    return []
+
+
+def _run_search_verification(question: str, brief: list[str], result: dict[str, Any]) -> dict[str, Any]:
+    """Universal (provider-agnostic) verification: check the open items via web
+    evidence (evidence.py). Works under ANY provider — hermes, offline, gemini —
+    because evidence.py needs no host tools (registered backend if wired, else the
+    built-in SSRF-guarded DuckDuckGo fallback). Each brief item becomes a search;
+    verified sources are recorded as 'unverified'->'pass' evidence receipts that
+    the personas weigh on their second pass.
+
+    This is intentionally weaker than the agent strategy (it gathers corroborating
+    sources rather than running the actual check), but it still grounds the second
+    pass in real fetched evidence instead of pure text — improving accuracy for the
+    text lanes exactly as William asked, with zero host coupling.
+    """
+    try:
+        from .evidence import citation_quality_aggregate, fetch_evidence, score_sources
+    except Exception as exc:  # noqa: BLE001
+        result["error"] = f"evidence backend unavailable: {exc}"
+        return result
+
+    findings: list[dict[str, Any]] = []
+    receipts: list[dict[str, Any]] = []
+    # Cap the number of searched items so a big brief can't explode latency.
+    for item in brief[: min(len(brief), 6)]:
+        try:
+            bundle = fetch_evidence(None, search_query=f"{question} {item}"[:300])
+            scored = score_sources(bundle, item)
+            q = citation_quality_aggregate(scored)
+            srcs = bundle.verified_sources or []
+            if srcs:
+                top = srcs[0]
+                detail = f"{getattr(top, 'title', '')[:120]} — {getattr(top, 'snippet', '')[:400]}"
+                status = "pass" if q >= 0.5 else "unverified"
+                findings.append({"label": item[:200], "status": status,
+                                 "detail": detail, "command": f"web_search: {item[:80]}"})
+                receipts.append({
+                    "criterion_id": item[:80], "command": f"web_search",
+                    "status": status, "exit_code": 0 if status == "pass" else None,
+                    "stdout_tail": detail,
+                })
+            else:
+                findings.append({"label": item[:200], "status": "unverified",
+                                 "detail": "no corroborating sources found", "command": "web_search"})
+        except Exception:  # noqa: BLE001 — one bad search must not abort verification
+            continue
+
+    result["findings"] = findings
+    result["receipts"] = receipts
+    result["ran"] = bool(receipts)  # only 'ran' when we produced usable evidence
+    return result
+
+
+def run_verification(
+    question: str,
+    deliberations: list[dict[str, Any]],
+    *,
+    provider: str,
+    model: str,
+    context: str = "",
+    audit_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Run ONE bounded, tool-using verifier over the personas' open items.
+
+    Returns a payload:
+      {"ran": bool, "provider": ..., "brief": [...items...],
+       "findings": [{label,status,detail,command}...],
+       "receipts": [ ...engine-receipt-shaped dicts... ],
+       "error": "<if any>"}
+
+    ``receipts`` are shaped for deliberation._format_receipts so the caller can
+    inject them as first-class evidence with no extra plumbing. Never raises: any
+    failure returns ran=False so the council proceeds on text + web evidence.
+    """
+    result: dict[str, Any] = {"ran": False, "provider": provider, "strategy": "",
+                              "brief": [], "attributed": [], "findings": [], "receipts": [], "error": ""}
+    if not verification_enabled(provider):
+        return result
+    attributed = build_brief_attributed(question, deliberations)
+    brief = [a["item"] for a in attributed]
+    result["brief"] = brief
+    result["attributed"] = attributed
+    if not brief:
+        return result  # nothing concrete to verify
+
+    strategy = choose_strategy(provider)
+    result["strategy"] = strategy
+    if strategy == "search":
+        out = _run_search_verification(question, brief, result)
+        _attribute_findings(out, attributed)
+        return out
+
+    command = _agent_command(provider, model, _verifier_prompt(question, brief, context))
+    if not command or not shutil.which(command[0]):
+        # Fall back to universal web-search verification rather than skip.
+        result["strategy"] = "search"
+        out = _run_search_verification(question, brief, result)
+        _attribute_findings(out, attributed)
+        return out
+
+    if audit_dir is None:
+        base = os.environ.get("COUNCIL_WORKSPACE") or os.path.expanduser("~/.council/workspace")
+        audit_dir = Path(base) / "audit"
+    try:
+        audit_dir.mkdir(parents=True, exist_ok=True)
+        (audit_dir / "_running").mkdir(parents=True, exist_ok=True)
+    except Exception:
+        pass
+
+    timeout = _verifier_timeout()
+    try:
+        # Isolate the async subprocess call in its own loop (FastMCP may already
+        # be running one), mirroring client.call_model's thread pattern.
+        text, rc = _run_in_thread(lambda: asyncio.run(
+            _run_agent_async(command, timeout=timeout, audit_dir=audit_dir)))
+    except Exception as exc:  # noqa: BLE001
+        result["error"] = f"verifier run failed: {exc}"
+        return result
+
+    if rc == 124:
+        result["error"] = f"verifier timed out after {timeout:.0f}s"
+        return result
+    findings = _parse_findings(text)
+    result["findings"] = findings
+    result["ran"] = bool(findings)
+    # Shape findings as engine receipts so deliberation._format_receipts renders
+    # them (it reads criterion_id/command/status/exit_code/stdout_tail/stderr_tail).
+    # We map: label->criterion_id, status stays, detail->stdout_tail (pass) or
+    # stderr_tail (fail) so the detail actually shows in the evidence block.
+    receipts = []
+    for f in findings:
+        st = str(f.get("status", "unverified")).strip().lower()
+        detail = str(f.get("detail", ""))
+        rec = {
+            "criterion_id": str(f.get("label", ""))[:80] or "check",
+            "command": str(f.get("command", "")),
+            "status": st,
+            "exit_code": 0 if st == "pass" else (1 if st == "fail" else None),
+        }
+        if st == "pass":
+            rec["stdout_tail"] = detail
+        else:
+            rec["stderr_tail"] = detail
+        receipts.append(rec)
+    result["receipts"] = receipts
+    _attribute_findings(result, attributed)
+    return result
+
+
+def _attribute_findings(result: dict[str, Any], attributed: list[dict[str, Any]]) -> None:
+    """Tag each finding with the personas that asked for it, by matching the
+    finding's label back to the originating brief item. This lets the second pass
+    hand each persona ONLY the findings for its own concerns, so one persona's
+    need never contaminates another's lens (William's requirement)."""
+    if not attributed:
+        return
+    # Build a lowercase prefix index of item -> personas.
+    idx = [(a["item"].lower()[:80], a.get("personas", [])) for a in attributed]
+    for f in result.get("findings", []):
+        label = str(f.get("label", "")).lower()[:80]
+        who: list[str] = []
+        for item_key, personas in idx:
+            # Match if either contains the other's leading text (verifier may
+            # paraphrase the label). Cheap + robust for short items.
+            if item_key and (item_key in label or label in item_key
+                             or item_key[:40] == label[:40]):
+                who = personas
+                break
+        f["personas"] = who
+
+
+def findings_for_persona(result: dict[str, Any], persona_id: str) -> list[dict[str, Any]]:
+    """Return the verifier findings relevant to ONE persona (its own concerns
+    first), plus any global/unattributed findings. Used to build a per-persona
+    evidence block for the second deliberation pass so each lens sees the facts it
+    asked for without another persona's framing bleeding in."""
+    findings = result.get("findings", []) or []
+    mine = [f for f in findings if persona_id in (f.get("personas") or [])]
+    shared = [f for f in findings if not (f.get("personas") or [])]
+    return mine + shared
+
+
+def _run_in_thread(fn):
+    """Run ``fn`` to completion in a dedicated thread with its own event loop.
+
+    call_model uses this pattern because FastMCP executes sync tool functions
+    while an event loop is already running, making a bare asyncio.run illegal.
+    """
+    import threading
+
+    box: dict[str, Any] = {}
+
+    def _runner() -> None:
+        try:
+            box["r"] = fn()
+        except BaseException as exc:  # noqa: BLE001 — re-raised in caller
+            box["e"] = exc
+
+    try:
+        asyncio.get_running_loop()
+        th = threading.Thread(target=_runner, name="council-verifier", daemon=True)
+        th.start()
+        th.join()
+        if "e" in box:
+            raise box["e"]
+        return box["r"]
+    except RuntimeError:
+        # No running loop — safe to run directly.
+        return fn()

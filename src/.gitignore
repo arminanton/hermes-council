@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+*.bak
+*.bak.*
+
+# Council runtime workspace (audit logs, generated config/cache/state) — not source.
+workspace/audit/
+workspace/cache/
+workspace/state/
+workspace/reports/
+workspace/config/config.yaml

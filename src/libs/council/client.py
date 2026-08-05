@@ -1,0 +1,667 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+
+from .runstore import CouncilBackendUnavailable, CouncilCancelled
+
+
+# --- Transient backend-error retry policy -----------------------------------
+# A flaky LLM provider (rate-limit 429, transient 400/5xx, malformed/invalid
+# response, dropped connection, read timeout) must NOT surface to the council
+# as a substantive review verdict. We retry the backend call a few times with
+# exponential backoff + jitter, and only after exhausting retries do we raise
+# CouncilBackendUnavailable so consumers can report "LLM server error" instead
+# of falsely blocking completed work as denied/failed.
+#
+# Tunables (env, all optional):
+#   COUNCIL_BACKEND_RETRIES   max attempts per backend call (default 3)
+#   COUNCIL_BACKEND_BACKOFF   base backoff seconds, doubled each retry (default 1.5)
+#   COUNCIL_BACKEND_BACKOFF_CAP  max single backoff sleep seconds (default 20)
+
+
+def _backend_retry_attempts() -> int:
+    try:
+        return max(1, int(os.environ.get("COUNCIL_BACKEND_RETRIES", "3")))
+    except (TypeError, ValueError):
+        return 3
+
+
+def _backend_backoff_base() -> float:
+    try:
+        return max(0.0, float(os.environ.get("COUNCIL_BACKEND_BACKOFF", "1.5")))
+    except (TypeError, ValueError):
+        return 1.5
+
+
+def _backend_backoff_cap() -> float:
+    try:
+        return max(0.0, float(os.environ.get("COUNCIL_BACKEND_BACKOFF_CAP", "20")))
+    except (TypeError, ValueError):
+        return 20.0
+
+
+# Substrings that mark an exception as a TRANSIENT transport/provider failure
+# (worth retrying), as opposed to a deterministic bug we should surface at once.
+_TRANSIENT_ERROR_MARKERS = (
+    "invalid response",          # auxiliary_client _validate_llm_response (malformed payload)
+    "returned none response",
+    "error code: 400",           # provider rejected the request (often transient rate/route)
+    "error code: 408",
+    "error code: 409",
+    "error code: 425",
+    "error code: 429",           # rate limit
+    "error code: 500",
+    "error code: 502",
+    "error code: 503",
+    "error code: 504",
+    "error code: 529",           # anthropic overloaded
+    "overloaded",
+    "rate limit",
+    "rate_limit",
+    "too many requests",
+    "timeout",
+    "timed out",
+    "exceeded",                  # "Council 'hermes' call exceeded Ns wall-clock"
+    "connection",
+    "connection reset",
+    "connection aborted",
+    "read timeout",
+    "temporarily unavailable",
+    "service unavailable",
+    "bad gateway",
+    "gateway timeout",
+    "stream",                    # dripping/partial stream stalls
+    "eof",
+    "remote end closed",
+    "backend unavailable",
+)
+
+
+def _is_transient_backend_error(exc: BaseException) -> bool:
+    """Heuristically classify whether a backend exception is worth retrying.
+
+    Cancellation is never transient (it must abort). Everything else is judged
+    on its string signature against the known transient markers above. We err
+    toward retrying: a deterministic error simply fails again on the next try
+    and is then surfaced, at the cost of a couple of cheap extra attempts.
+    """
+    if isinstance(exc, CouncilCancelled):
+        return False
+    text = f"{type(exc).__name__}: {exc}".lower()
+    return any(marker in text for marker in _TRANSIENT_ERROR_MARKERS)
+
+
+def _retry_backend_call(fn, *, what: str, cancel_check=None):
+    """Run ``fn`` (a zero-arg backend call) with bounded retry + backoff.
+
+    Retries only on transient backend errors (see _is_transient_backend_error).
+    Honors cancel_check between attempts. On exhaustion, raises
+    CouncilBackendUnavailable carrying the attempt count and last error so the
+    caller can distinguish "judge unreachable" from a real verdict.
+    """
+    attempts = _backend_retry_attempts()
+    base = _backend_backoff_base()
+    cap = _backend_backoff_cap()
+    last_exc: BaseException | None = None
+    for attempt in range(1, attempts + 1):
+        if cancel_check is not None:
+            cancel_check()
+        try:
+            return fn()
+        except CouncilCancelled:
+            raise  # never retry a cancellation
+        except BaseException as exc:  # noqa: BLE001 — classified below
+            last_exc = exc
+            transient = _is_transient_backend_error(exc)
+            if not transient or attempt >= attempts:
+                if not transient:
+                    # Deterministic error: surface immediately, do not mislabel.
+                    raise
+                break  # transient but out of attempts → fall through to raise-unavailable
+            sleep_s = min(cap, base * (2 ** (attempt - 1)))
+            # jitter ±25% so concurrent deliberators don't synchronize their retries
+            sleep_s *= 0.75 + 0.5 * (uuid.uuid4().int % 1000) / 1000.0
+            time.sleep(max(0.0, sleep_s))
+    raise CouncilBackendUnavailable(
+        f"Council backend unavailable for {what} after {attempts} attempt(s): "
+        f"{str(last_exc)[:300]}",
+        attempts=attempts,
+        last_error=str(last_exc),
+    )
+
+
+
+
+@dataclass(frozen=True)
+class ModelResponse:
+    text: str
+    tokens: int = 0
+
+
+def _offline_role(system: str) -> str:
+    m = re.search(r"You are the ([^,\n]+?) (?:on|of) the Council", system or "")
+    if m:
+        return m.group(1).strip()
+    first = (system or "").splitlines()[0] if system else ""
+    return first[:40] or "Critic"
+
+
+def _offline_question(prompt: str) -> str:
+    for line in (prompt or "").splitlines():
+        s = line.strip()
+        if s and "question" not in s.lower() and "proposal" not in s.lower() and not s.endswith(":"):
+            return s[:160]
+    return (prompt or "").strip()[:160]
+
+
+def _offline_json(system: str, prompt: str) -> str | None:
+    """Synthesize a deterministic, schema-valid JSON object for the offline lane.
+
+    Real providers return genuine reasoning; offline must still produce parseable,
+    per-role-distinct JSON so the parse/validate/coerce path is exercised in tests
+    without any network. Returns None when the prompt is not a Council contract.
+    """
+    sys_l = system or ""
+    role = _offline_role(sys_l)
+    question = _offline_question(prompt)
+    if "ranking JSON." in sys_l:
+        labels = []
+        for m in re.finditer(r"RESPONSE_([A-Z])", prompt or ""):
+            if m.group(1) not in labels:
+                labels.append(m.group(1))
+        if not labels:
+            return None
+        ranking = sorted(labels, reverse=True)  # deterministic offline order
+        return json.dumps({"ranking": ranking, "rationale": "Offline deterministic ranking."}, ensure_ascii=False)
+    if "arbiter JSON." in sys_l:
+        obj = {
+            "what_user_seems_to_want": question,
+            "what_evidence_supports": "Only a bounded, reversible step is supported without fresh evidence.",
+            "safest_reversible_path": "Take the smallest reversible step, then run the required checks.",
+            "most_likely_wrong_point": "The prompt may omit operational constraints or external facts.",
+            "fastest_uncertainty_reducing_check": "Verify the disputed core premise directly.",
+            "accuracy_ceiling_applied": True,
+            "accuracy_ceiling_reason": "Offline deterministic synthesis; no live evidence was retrieved.",
+            "verdict": "conditional",
+            "required_checks": ["Verify the core premise", "Confirm reversibility"],
+            "safe_alternative": "Delay irreversible action and verify first.",
+        }
+        return json.dumps(obj, ensure_ascii=False)
+    if "deliberator JSON." in sys_l:
+        seed = int(hashlib.md5(role.encode("utf-8")).hexdigest(), 16)
+        confidence = round(0.40 + (seed % 31) / 100.0, 2)
+        obj = {
+            "claim": f"From the {role} lens: {question}",
+            "confidence": confidence,
+            "evidence": [f"Offline deterministic note for {role}."],
+            "assumptions": ["The prompt is complete enough for a bounded first pass."],
+            "falsifier": "A concrete counterexample or contradicting source would falsify this view.",
+            "user_agreement_risk": "Agreement is not evidence; correctness outranks pleasing the user.",
+            "best_counterargument": "The opposite recommendation may hold if a key assumption is wrong.",
+            "key_points": [f"{role}: pressure-test before acting."],
+            "sources": [],
+        }
+        return json.dumps(obj, ensure_ascii=False)
+    return None
+
+
+async def offline_call(system: str, prompt: str, *, model: str, max_tokens: int = 1000) -> ModelResponse:
+    del max_tokens
+    synthetic = _offline_json(system, prompt)
+    if synthetic is not None:
+        return ModelResponse(text=synthetic, tokens=max(1, len(synthetic.split())))
+    prefix = system.splitlines()[0][:80] if system else "Council persona"
+    return ModelResponse(text=f"OFFLINE[{model}] {prefix}: {prompt[:240]}", tokens=max(1, len(prompt.split())))
+
+
+# --------------------------------------------------------------------------- #
+# Hermes-native backend                                                        #
+# --------------------------------------------------------------------------- #
+# The default Council lane when the user has NO external CLI (codex/copilot/
+# gemini). It reuses the model the user already configured in Hermes by making
+# a stateless chat-completion through Hermes' own auxiliary client, which
+# resolves provider + model + auth (incl. Copilot/Codex OAuth, OpenRouter,
+# direct API keys) exactly like Hermes does. Each persona is an isolated call
+# with its own SOUL system prompt and no shared session — "load a different
+# persona into the same model, unaware of prior context." Works model-
+# agnostically, including on weak/low-context models.
+
+
+def _resolve_hermes_src() -> str | None:
+    """Locate the Hermes checkout (the dir containing agent/auxiliary_client.py)."""
+    candidates: list[Path] = []
+    explicit = os.environ.get("COUNCIL_HERMES_SRC", "").strip()
+    if explicit:
+        candidates.append(Path(explicit).expanduser())
+    try:
+        # Launchers run under <hermes_src>/venv/bin/python -> parents[2] == src.
+        candidates.append(Path(sys.executable).resolve().parents[2])
+    except Exception:
+        pass
+    for cand in candidates:
+        try:
+            if (cand / "agent" / "auxiliary_client.py").exists():
+                return str(cand)
+        except Exception:
+            continue
+    return None
+
+
+def _load_hermes_call_llm():
+    try:
+        from agent.auxiliary_client import call_llm
+        return call_llm
+    except Exception:
+        src = _resolve_hermes_src()
+        if not src:
+            raise RuntimeError(
+                "Council provider 'hermes' needs the Hermes source importable. Set "
+                "COUNCIL_HERMES_SRC=/path/to/hermes/src (the checkout containing "
+                "agent/auxiliary_client.py), or run the server under the Hermes venv."
+            )
+        if src not in sys.path:
+            sys.path.insert(0, src)
+        from agent.auxiliary_client import call_llm  # noqa: E402
+        return call_llm
+
+
+def _hermes_runtime_target(model: str | None) -> tuple[str | None, str | None]:
+    """Resolve (provider, model) for the Hermes-native lane.
+
+    Order: explicit COUNCIL_HERMES_PROVIDER / COUNCIL_HERMES_MODEL or the passed
+    model, else the user's configured Hermes main provider/model. Placeholder
+    offline values are treated as "use the user's default".
+    """
+    placeholders = {"", "offline", "offline-same-model", "default", "same-model", "auto"}
+    provider = os.environ.get("COUNCIL_HERMES_PROVIDER", "").strip() or None
+    target = os.environ.get("COUNCIL_HERMES_MODEL", "").strip() or (model or "").strip() or None
+    if target is not None and target.lower() in placeholders:
+        target = None
+    if provider is None or target is None:
+        try:
+            from agent.auxiliary_client import _read_main_model, _read_main_provider
+            if provider is None:
+                provider = (_read_main_provider() or "").strip() or None
+            if target is None:
+                target = (_read_main_model() or "").strip() or None
+        except Exception:
+            pass
+    return provider, target
+
+
+def _bounded_call_llm(call_llm, *, deadline: float, cancel_check=None, **kwargs):
+    """Enforce a hard wall-clock ceiling around the synchronous ``call_llm``.
+
+    ``call_llm`` ultimately runs ``client.chat.completions.create(timeout=...)``,
+    where the OpenAI/httpx ``timeout`` is an INTER-BYTE READ timeout, not a total
+    wall clock. A provider that drips bytes (slow reasoning stream, SSE
+    keepalives, chunked partials) resets that read timeout on every byte, so the
+    call can run for thousands of seconds even with ``timeout`` set — the root
+    cause of the multi-thousand-second Council hangs. The SDK's ``max_retries``
+    further multiplies a true stall by ~3x.
+
+    We bound it deterministically: run the call in a daemon thread and abandon it
+    if it exceeds ``deadline`` OR if ``cancel_check`` signals a supervisor
+    cancellation (re-checked every ~0.5s so a stuck run stops promptly). The
+    abandoned thread dies when its socket closes or the server process recycles
+    — a bounded, leaked-thread tradeoff that is strictly better than a hang.
+
+    ``cancel_check`` is an optional zero-arg callable that raises (typically
+    ``CouncilCancelled``) when the owning run has been cancelled.
+    """
+    if deadline <= 0 and cancel_check is None:
+        return call_llm(**kwargs)
+    box: dict = {}
+
+    def _runner() -> None:
+        try:
+            box["resp"] = call_llm(**kwargs)
+        except BaseException as exc:  # noqa: BLE001 — re-raised in the caller thread
+            box["err"] = exc
+
+    th = threading.Thread(target=_runner, name="council-hermes-call", daemon=True)
+    start = time.monotonic()
+    th.start()
+    while True:
+        th.join(timeout=0.5)
+        if not th.is_alive():
+            break
+        if cancel_check is not None:
+            cancel_check()  # raises CouncilCancelled when cancelled
+        if deadline > 0 and (time.monotonic() - start) >= deadline:
+            raise TimeoutError(
+                f"Council 'hermes' call exceeded {deadline:.0f}s wall-clock — provider "
+                f"response stalled (read-timeout does not bound a dripping stream)"
+            )
+    if "err" in box:
+        raise box["err"]
+    return box["resp"]
+
+
+def hermes_native_call(system: str, prompt: str, *, model: str | None = None, max_tokens: int = 1000, cancel_check=None) -> ModelResponse:
+    call_llm = _load_hermes_call_llm()
+    provider, target_model = _hermes_runtime_target(model)
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": prompt},
+    ]
+    audit_dir = _audit_root()
+    run_id = f"{time.strftime('%Y%m%dT%H%M%S')}-hermes-{uuid.uuid4().hex[:8]}"
+    log_path = audit_dir / f"run-{run_id}.log"
+    try:
+        call_timeout = float(os.environ.get("COUNCIL_HERMES_TIMEOUT", "150"))
+    except (TypeError, ValueError):
+        call_timeout = 150.0
+    try:
+        resp = _bounded_call_llm(
+            call_llm,
+            deadline=call_timeout,
+            cancel_check=cancel_check,
+            provider=provider or "auto",
+            model=target_model,
+            messages=messages,
+            max_tokens=max_tokens,
+            timeout=call_timeout,
+        )
+    except Exception as exc:
+        try:
+            log_path.write_text(
+                f"# council hermes run {run_id}\n# provider={provider} model={target_model}\n# ERROR: {exc}\n",
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+        raise RuntimeError(
+            f"Council provider 'hermes' call failed (provider={provider or 'auto'} model={target_model or 'auto'}): {exc}"
+        ) from exc
+    try:
+        content = resp.choices[0].message.content or ""
+    except Exception:
+        content = str(resp)
+    try:
+        tokens = int(getattr(getattr(resp, "usage", None), "total_tokens", 0) or 0)
+    except Exception:
+        tokens = 0
+    if not tokens:
+        tokens = max(1, len(content.split()))
+    try:
+        log_path.write_text(
+            f"# council hermes run {run_id}\n# provider={provider or 'auto'} model={target_model or 'auto'} tokens={tokens}\n"
+            f"# ---- system+prompt (truncated 2000) ----\n{(system + chr(10) + prompt)[:2000]}\n"
+            f"# ---- response (truncated 4000) ----\n{content[:4000]}\n",
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+    return ModelResponse(text=content, tokens=tokens)
+
+
+def _cli_command(provider: str, model: str, prompt: str) -> list[str]:
+    if provider in ("codex-cli", "codex"):
+        binary = os.environ.get("CODEX_CLI", "codex")
+        return [
+            binary,
+            "exec",
+            "--skip-git-repo-check",
+            "--sandbox",
+            "read-only",
+            "--ephemeral",
+            "--model",
+            model,
+            prompt,
+        ]
+    if provider in ("copilot-cli", "copilot"):
+        binary = os.environ.get("COPILOT_CLI", "copilot")
+        # Council personas REASON from the prompt; they do not need to run tools.
+        # Previously this passed --allow-all-tools, which made copilot attempt
+        # shell/file evidence-gathering, hit the read-only sandbox ("Permission
+        # denied and could not request permission from user"), and then reason
+        # for thousands of seconds at high effort — the root cause of the multi-
+        # thousand-second council hangs. Evidence retrieval is not implemented
+        # in this build anyway (see deliberation.py evidence_note), so we hard-
+        # disable tools: copilot answers directly from the prompt (~6s vs 4000s+).
+        # COUNCIL_COPILOT_TOOLS can re-enable a specific allowlist if ever needed.
+        cmd = [binary, "--model", model]
+        _tools = os.environ.get("COUNCIL_COPILOT_TOOLS", "").strip()
+        if _tools:
+            # Comma/space separated allowlist -> --available-tools a b c
+            cmd += ["--available-tools", *[t for t in _tools.replace(",", " ").split() if t]]
+        else:
+            cmd += ["--available-tools", ""]  # no tools: pure reasoning, no sandbox stalls
+        cmd += ["-p", prompt]
+        effort = os.environ.get("COUNCIL_REASONING_EFFORT", "").strip()
+        if effort:
+            cmd[1:1] = ["--effort", effort]
+        # Optional context window tier (copilot CLI: --context default|long_context).
+        # Personas are text reasoners; long context helps only on large claims, so
+        # it's opt-in via COUNCIL_COPILOT_CONTEXT (accepts 'long'/'long_context').
+        _ctx = os.environ.get("COUNCIL_COPILOT_CONTEXT", "").strip().lower()
+        if _ctx:
+            _tier = "long_context" if _ctx in {"long", "long_context", "large"} else "default"
+            cmd[1:1] = ["--context", _tier]
+        return cmd
+    if provider == "gemini-cli":
+        binary = os.environ.get("GEMINI_CLI", "gemini")
+        # -y/yolo bypasses approval; --skip-trust avoids folder-trust prompts.
+        return [binary, "-m", model, "-y", "--skip-trust", "-p", prompt]
+    raise ValueError(f"Unsupported Council provider: {provider}")
+
+
+def _audit_root() -> Path:
+    base = os.environ.get("COUNCIL_WORKSPACE") or os.path.expanduser("~/.council/workspace")
+    p = Path(base) / "audit"
+    p.mkdir(parents=True, exist_ok=True)
+    (p / "_running").mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _write_running_marker(audit_dir: Path, run_id: str, provider: str, model: str, log_path: Path, cmd: list[str], pid: int) -> Path:
+    marker = audit_dir / "_running" / f"{run_id}.run"
+    marker.write_text(
+        "\n".join([
+            f"run_id: {run_id}",
+            f"provider: {provider}",
+            f"model: {model}",
+            f"pid: {pid}",
+            f"started_at: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}",
+            f"log: {log_path}",
+            f"command: {' '.join(cmd)}",
+            "",
+        ]),
+        encoding="utf-8",
+    )
+    return marker
+
+
+async def cli_call(system: str, prompt: str, *, provider: str | None = None, model: str | None = None, max_tokens: int = 1000) -> ModelResponse:
+    provider = provider or os.environ.get("COUNCIL_PROVIDER", "offline")
+    model = model or os.environ.get("COUNCIL_MODEL", "offline-same-model")
+    if provider == "offline":
+        return await offline_call(system, prompt, model=model, max_tokens=max_tokens)
+    command = _cli_command(provider, model, f"{system}\n\n{prompt}")
+    if not shutil.which(command[0]):
+        raise FileNotFoundError(f"Council provider executable not found for {provider}: {command[0]}")
+    # Default: unbounded (0). Set COUNCIL_CLI_TIMEOUT=<sec> to enforce a wall clock.
+    raw_timeout = int(os.environ.get("COUNCIL_CLI_TIMEOUT", "0"))
+    # 0 (or negative) means: no enforced wall-clock timeout.
+    timeout: float | None = raw_timeout if raw_timeout > 0 else None
+    workdir = os.environ.get("COUNCIL_WORKDIR") or None
+
+    # Live-attach observability: per-run log with header + tee of stdout/stderr.
+    audit_dir = _audit_root()
+    run_id = f"{time.strftime('%Y%m%dT%H%M%S')}-{provider}-{uuid.uuid4().hex[:8]}"
+    log_path = audit_dir / f"run-{run_id}.log"
+    log_fh = open(log_path, "wb", buffering=0)
+    header = (
+        f"# council run {run_id}\n"
+        f"# provider: {provider}  model: {model}\n"
+        f"# workdir: {workdir or os.getcwd()}\n"
+        f"# timeout: {timeout if timeout is not None else 'unbounded'}\n"
+        f"# command: {' '.join(command[:-1])} <PROMPT len={len(command[-1])} chars>\n"
+        f"# started_at: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n"
+        f"# ---- prompt (truncated 4000 chars) ----\n"
+        f"{(command[-1])[:4000]}\n"
+        f"# ---- stdout/stderr below ----\n"
+    ).encode("utf-8", errors="replace")
+    log_fh.write(header)
+
+    proc = await asyncio.create_subprocess_exec(
+        *command,
+        cwd=workdir,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    marker = _write_running_marker(audit_dir, run_id, provider, model, log_path, command, proc.pid)
+    # Print live-attach hint to MCP stderr (visible in gateway logs) — exactly once per run.
+    try:
+        sys.stderr.write(
+            f"[council] run {run_id} provider={provider} model={model} pid={proc.pid} "
+            f"log={log_path}  (tail -F {log_path})\n"
+        )
+        sys.stderr.flush()
+    except Exception:
+        pass
+
+    stdout_buf = bytearray()
+    stderr_buf = bytearray()
+
+    async def _pump(stream, sink: bytearray, label: bytes) -> None:
+        while True:
+            chunk = await stream.read(4096)
+            if not chunk:
+                return
+            sink.extend(chunk)
+            try:
+                log_fh.write(label + chunk)
+            except Exception:
+                pass
+
+    pumps = asyncio.gather(
+        _pump(proc.stdout, stdout_buf, b""),       # stdout: no prefix (matches CLI)
+        _pump(proc.stderr, stderr_buf, b""),       # stderr: also raw; CLI tools mix freely
+    )
+
+    try:
+        if timeout is None:
+            await proc.wait()
+            await pumps
+        else:
+            await asyncio.wait_for(asyncio.shield(_await_proc_and_pumps(proc, pumps)), timeout=timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        try:
+            await proc.wait()
+        except Exception:
+            pass
+        try:
+            pumps.cancel()
+            await pumps
+        except Exception:
+            pass
+        try:
+            log_fh.write(f"\n# ---- TIMEOUT after {timeout}s ----\n".encode("utf-8"))
+        finally:
+            log_fh.close()
+            try:
+                marker.unlink()
+            except FileNotFoundError:
+                pass
+        raise TimeoutError(f"Council provider {provider} timed out after {timeout}s") from None
+
+    rc = proc.returncode
+    try:
+        log_fh.write(f"\n# ---- exit_code={rc} ended_at={time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} ----\n".encode("utf-8"))
+    finally:
+        log_fh.close()
+        try:
+            marker.unlink()
+        except FileNotFoundError:
+            pass
+
+    if rc != 0:
+        raise RuntimeError(
+            f"Council provider {provider} failed with code {rc}: "
+            f"{bytes(stderr_buf).decode(errors='replace')[-2000:]} "
+            f"(full log: {log_path})"
+        )
+    text = bytes(stdout_buf).decode(errors="replace").strip()
+    return ModelResponse(text=text, tokens=max(1, len(text.split())))
+
+
+async def _await_proc_and_pumps(proc, pumps) -> None:
+    await proc.wait()
+    await pumps
+
+
+def call_model(system: str, prompt: str, *, provider: str, model: str, max_tokens: int = 1000, cancel_check=None) -> ModelResponse:
+    """Synchronously call the configured backend from CLI and MCP contexts.
+
+    FastMCP may execute sync tool functions while an event loop is already
+    running. `asyncio.run()` is illegal in that context, so isolate the actual
+    async subprocess call in a short-lived thread with its own event loop.
+
+    ``cancel_check`` is an optional zero-arg callable that raises when the owning
+    run has been cancelled; the hermes lane honors it mid-stream and the CLI lane
+    honors it between polls (abandoning the subprocess to the reaper).
+
+    The whole backend call is wrapped in bounded retry-with-backoff: a flaky
+    provider (rate-limit, transient 400/5xx, malformed/invalid response, timeout,
+    dropped connection) is retried a few times, and only on exhaustion does it
+    raise CouncilBackendUnavailable so the council never mislabels an unreachable
+    judge as a substantive verdict. See _retry_backend_call.
+    """
+
+    def _once() -> ModelResponse:
+        if provider == "hermes":
+            # Synchronous in-process call; no event loop / subprocess needed.
+            return hermes_native_call(system, prompt, model=model, max_tokens=max_tokens, cancel_check=cancel_check)
+        kwargs = {"provider": provider, "model": model, "max_tokens": max_tokens}
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            if cancel_check is None:
+                return asyncio.run(cli_call(system, prompt, **kwargs))
+
+        result: ModelResponse | None = None
+        error: BaseException | None = None
+
+        def runner() -> None:
+            nonlocal result, error
+            try:
+                result = asyncio.run(cli_call(system, prompt, **kwargs))
+            except BaseException as exc:  # pragma: no cover - re-raised in caller thread
+                error = exc
+
+        thread = threading.Thread(target=runner, name="council-backend-call", daemon=True)
+        thread.start()
+        if cancel_check is None:
+            thread.join()
+        else:
+            while thread.is_alive():
+                thread.join(timeout=0.5)
+                if thread.is_alive():
+                    cancel_check()  # raises CouncilCancelled when cancelled
+        if error is not None:
+            raise error
+        if result is None:  # pragma: no cover - defensive; runner always sets result or error
+            raise RuntimeError("Council backend call did not return a result")
+        return result
+
+    return _retry_backend_call(
+        _once,
+        what=f"{provider or 'auto'}/{model or 'auto'}",
+        cancel_check=cancel_check,
+    )

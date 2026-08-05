@@ -1,0 +1,22 @@
+# Register Council as an MCP server in Hermes config.yaml.
+# Default lane: provider=hermes (uses the model the user already configured in
+# Hermes; no external CLI required). COUNCIL_HERMES_SRC points at the Hermes
+# checkout so Council can import agent/auxiliary_client.py.
+mcp_servers:
+  council:
+    command: /mnt/devvm/custom/hermes/council/src/bin/council-server
+    enabled: true
+    timeout: 14400
+    connect_timeout: 30
+    env:
+      COUNCIL_SRC: /mnt/devvm/custom/hermes/council/src
+      COUNCIL_WORKSPACE: /mnt/devvm/custom/hermes/council/workspace
+      COUNCIL_PROVIDER: hermes
+      COUNCIL_HERMES_SRC: /mnt/devvm/custom/hermes/src
+      COUNCIL_HERMES_TIMEOUT: '180'
+      COUNCIL_MAX_PARALLEL: '3'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONPYCACHEPREFIX: /mnt/devvm/custom/tmp/council-pycache
+
+# Optional escalation: swap COUNCIL_PROVIDER to codex-cli / copilot-cli / gemini-cli
+# and set COUNCIL_MODEL accordingly to route personas through an installed CLI.

@@ -1,0 +1,299 @@
+openapi: 3.1.0
+info:
+  title: Council REST API
+  version: "0.4.0"
+  description: |
+    Durable, adversarial preflight and decision review for autonomous agents.
+    Every `/v1/council/{tool}` call delegates to the durable Council daemon
+    (re-attach, single-flight dedup, self-recovery) with an in-process fallback.
+
+    Run the server with `council-server --api`
+    (host/port via `COUNCIL_HTTP_HOST` / `COUNCIL_HTTP_PORT`). Set
+    `COUNCIL_API_TOKEN` to require a bearer token on protected routes. Bind
+    loopback and front with a TLS-terminating reverse proxy for remote exposure.
+  license:
+    name: MIT
+servers:
+  - url: http://127.0.0.1:8848
+    description: Local (default bind)
+security:
+  - bearerAuth: []
+  - {}
+paths:
+  /v1/health:
+    get:
+      summary: Liveness + available tools
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  service: { type: string }
+                  tools:
+                    type: array
+                    items: { type: string }
+              example:
+                ok: true
+                service: hermes-council
+                tools: [decision, evaluate, gate, preflight, query, review_claim, review_diff, review_plan]
+  /v1/daemon/status:
+    get:
+      summary: Daemon ping + active runs
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ping: { type: object, nullable: true }
+                  status: { type: object, nullable: true }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/runs:
+    get:
+      summary: Currently active/cached runs in the daemon
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runs:
+                    type: array
+                    items: { type: object }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/council/{tool}:
+    post:
+      summary: Run a council tool
+      description: |
+        `tool` is one of `query`, `gate`, `preflight`, `review_plan`,
+        `review_diff`, `review_claim`, `decision`, `evaluate`. Legacy
+        `council_*` names are also accepted. The request body is the tool's
+        argument object (see schemas).
+      parameters:
+        - name: tool
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [query, gate, preflight, review_plan, review_diff, review_claim, decision, evaluate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/QueryArgs"
+                - $ref: "#/components/schemas/GateArgs"
+                - $ref: "#/components/schemas/PreflightArgs"
+                - $ref: "#/components/schemas/ReviewPlanArgs"
+                - $ref: "#/components/schemas/ReviewDiffArgs"
+                - $ref: "#/components/schemas/ReviewClaimArgs"
+                - $ref: "#/components/schemas/DecisionArgs"
+                - $ref: "#/components/schemas/EvaluateArgs"
+            examples:
+              gate:
+                value: { action: "DROP TABLE analytics on prod", risk_level: "critical" }
+              query:
+                value: { question: "Is a full rewrite the right call?", preset: "adversarial", peer_review: true }
+              verdict_only:
+                value: { action: "merge auth bypass diff", risk_level: "critical", verdict_only: true }
+      responses:
+        "200":
+          description: A council verdict
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CouncilResult" }
+        "400": { description: Bad request body }
+        "404": { description: Unknown tool }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { description: Tool execution error }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Set COUNCIL_API_TOKEN on the server to require this.
+  responses:
+    Unauthorized:
+      description: Missing or invalid bearer token
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: { type: string }
+  schemas:
+    Mode:
+      type: string
+      enum: [fast, standard, deep, truth]
+      default: standard
+    RiskLevel:
+      type: string
+      enum: [low, medium, high, critical]
+    QueryArgs:
+      type: object
+      required: [question]
+      properties:
+        question: { type: string }
+        mode: { $ref: "#/components/schemas/Mode" }
+        panel:
+          type: string
+          enum: [truth, anti_sycophancy, architecture, ship_gate, ship_gate_audited, product_strategy, research_review, fast, deep]
+        preset:
+          type: string
+          enum: [balanced, security, arch, product, research, adversarial]
+        personas:
+          type: array
+          items: { type: string }
+        evidence_search: { type: boolean, default: true }
+        evidence_urls:
+          type: array
+          items: { type: string, format: uri }
+        peer_review: { type: boolean, default: false }
+        verdict_only: { type: boolean, default: false }
+        max_tokens: { type: integer, default: 2000 }
+    GateArgs:
+      type: object
+      required: [action]
+      properties:
+        action: { type: string }
+        context: { type: string }
+        risk_level: { $ref: "#/components/schemas/RiskLevel" }
+        verdict_only: { type: boolean, default: false }
+    PreflightArgs:
+      type: object
+      required: [action]
+      properties:
+        action: { type: string }
+        context: { type: string }
+        risk_level: { $ref: "#/components/schemas/RiskLevel" }
+        checks:
+          type: array
+          items: { type: string }
+    ReviewPlanArgs:
+      type: object
+      required: [plan]
+      properties:
+        plan: { type: string }
+        objective: { type: string }
+        risk_level: { $ref: "#/components/schemas/RiskLevel" }
+        mode: { $ref: "#/components/schemas/Mode" }
+    ReviewDiffArgs:
+      type: object
+      required: [diff]
+      properties:
+        diff: { type: string }
+        objective: { type: string }
+        files:
+          type: array
+          items: { type: string }
+        risk_level: { $ref: "#/components/schemas/RiskLevel" }
+        mode: { $ref: "#/components/schemas/Mode" }
+    ReviewClaimArgs:
+      type: object
+      required: [claim]
+      properties:
+        claim: { type: string }
+        context: { type: string }
+        evidence_search: { type: boolean, default: true }
+        mode: { $ref: "#/components/schemas/Mode" }
+    DecisionArgs:
+      type: object
+      required: [options]
+      properties:
+        options:
+          type: array
+          items: { type: string }
+        decision_context: { type: string }
+        criteria:
+          type: array
+          items: { type: string }
+        mode: { $ref: "#/components/schemas/Mode" }
+    EvaluateArgs:
+      type: object
+      required: [content]
+      properties:
+        content: { type: string }
+        question: { type: string }
+        criteria:
+          type: array
+          items: { type: string }
+        mode: { $ref: "#/components/schemas/Mode" }
+    Deliberation:
+      type: object
+      properties:
+        persona: { type: string }
+        role: { type: string }
+        model: { type: string }
+        claim: { type: string }
+        confidence: { type: number }
+        evidence: { type: array, items: { type: string } }
+        assumptions: { type: array, items: { type: string } }
+        falsifier: { type: string }
+        user_agreement_risk: { type: string }
+        best_counterargument: { type: string }
+        key_points: { type: array, items: { type: string } }
+        sources: { type: array, items: { type: string } }
+        parse_ok: { type: boolean }
+    Arbiter:
+      type: object
+      properties:
+        what_user_seems_to_want: { type: string }
+        what_evidence_supports: { type: string }
+        safest_reversible_path: { type: string }
+        most_likely_wrong_point: { type: string }
+        fastest_uncertainty_reducing_check: { type: string }
+        accuracy_ceiling_applied: { type: boolean }
+        accuracy_ceiling_reason: { type: string }
+        verdict: { type: string, enum: [allow, conditional, deny, unclear] }
+        required_checks: { type: array, items: { type: string } }
+        safe_alternative: { type: string }
+        model: { type: string }
+    CouncilResult:
+      type: object
+      description: |
+        Full result. `gate`/`preflight` add a top-level `gate` field. With
+        `verdict_only=true` the response is the compact subset (no
+        `deliberations`). With `evidence_search` it adds `verified_sources`,
+        `evidence_errors`, and `citation_scores`.
+      properties:
+        question: { type: string }
+        verdict: { type: string, enum: [allow, conditional, deny, unclear] }
+        confidence: { type: number }
+        gate: { type: string, enum: [allow, conditional, deny] }
+        deliberations:
+          type: array
+          items: { $ref: "#/components/schemas/Deliberation" }
+        arbiter: { $ref: "#/components/schemas/Arbiter" }
+        verified_sources:
+          type: array
+          items: { type: object }
+        evidence_errors:
+          type: array
+          items: { type: object }
+        citation_scores:
+          type: array
+          items: { type: object }
+        sycophancy: { type: object }
+        peer_review: { type: object }
+        meta:
+          type: object
+          properties:
+            provider: { type: string }
+            model: { type: string }
+            mode: { type: string }
+            panel: { type: string }
+            backend_calls: { type: integer }
+            lanes: { type: object, additionalProperties: { type: string } }
+            distinct_models: { type: array, items: { type: string } }
+            accuracy_ceiling_applied: { type: boolean }
+            citation_quality: { type: number }

@@ -1,0 +1,8 @@
+# Global default for user workspace overlays.
+*: replace
+
+# Suggested per-resource exceptions. Uncomment in COUNCIL_WORKSPACE/.custom if desired.
+# personas/persona-roster.yaml: append
+# panels/panels.yaml: prepend
+# profiles/index.yaml: append
+# skills/council: append
