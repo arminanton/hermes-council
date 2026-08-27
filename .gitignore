@@ -6,6 +6,11 @@ __pycache__/
 .coverage
 htmlcov/
 
+# Virtualenvs
+.venv/
+.test-venv/
+venv/
+
 # Editor / OS
 .DS_Store
 *.swp
